@@ -1,0 +1,64 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="stylesheet" href="node_modules/@xterm/xterm/css/xterm.css">
+<style>html,body,#t{margin:0;height:100%;background:#000}</style>
+<div id="t"></div>
+<script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+<script src="node_modules/@xterm/xterm/lib/xterm.js"></script>
+<script src="node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+<script src="node_modules/@xterm/addon-webgl/lib/addon-webgl.js"></script>
+<script>
+const term = new Terminal({fontFamily: "monospace", fontSize: 16});
+const fit = new FitAddon.FitAddon();
+term.loadAddon(fit);
+term.open(document.getElementById("t"));
+// called by the app, also while the terminal is running
+function setFont(family, size) {
+  term.options.fontFamily = `"${family}", monospace`;
+  term.options.fontSize = size;
+  fit.fit();
+}
+// Qt's Chromium rejects a canvas font with a leading space, which the WebGL addon writes: it gave 10px sans-serif
+const font = Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, "font");
+Object.defineProperty(CanvasRenderingContext2D.prototype, "font", {...font, set(v) { font.set.call(this, v.trim()); }});
+// draw on the GPU, the default DOM renderer is slow in a large window; it stays the fallback
+try {
+  const webgl = new WebglAddon.WebglAddon();
+  webgl.onContextLoss(() => webgl.dispose());
+  term.loadAddon(webgl);
+} catch (e) {
+  console.warn("no WebGL:", e);
+}
+new QWebChannel(qt.webChannelTransport, ch => {
+  const pty = ch.objects.pty;
+  pty.received.connect(b64 => term.write(Uint8Array.from(atob(b64), c => c.charCodeAt(0))));
+  term.onData(d => pty.input(d));
+  term.onResize(s => pty.resize(s.rows, s.cols));
+  // Ctrl+Shift+C / Ctrl+Shift+V, as in other Linux terminals; Alt+arrows / J go to the app, for tabs and sessions
+  term.attachCustomKeyEventHandler(e => {
+    if (e.altKey && !e.shiftKey && !e.ctrlKey && /^(Arrow(Left|Right|Up|Down)|KeyJ)$/.test(e.code)) {
+      e.preventDefault();
+      if (e.type === "keydown") pty.alt(e.code);
+      return false;
+    }
+    if (!e.ctrlKey || !e.shiftKey || (e.code !== "KeyC" && e.code !== "KeyV")) return true;
+    e.preventDefault();
+    if (e.type === "keydown") {
+      if (e.code === "KeyC") pty.copy(term.getSelection());
+      else pty.clipboard(text => term.paste(text));
+    }
+    return false;
+  });
+  // select to copy, right click to paste; a program that takes the mouse, like Claude, does both itself
+  addEventListener("mouseup", e => { if (e.button === 0) pty.copy(term.getSelection()); });
+  addEventListener("contextmenu", e => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (term.modes.mouseTrackingMode === "none") pty.clipboard(text => term.paste(text));
+  }, true);
+  addEventListener("resize", () => fit.fit());
+  fit.fit();
+  term.focus();
+  pty.start(term.rows, term.cols);
+});
+</script>
