@@ -86,15 +86,34 @@ def test_repo_without_commits_runs_in_its_own_folder(app, monkeypatch, tmp_path)
     monkeypatch.setattr(cockpit.Cockpit, "poll", lambda self: None)
     monkeypatch.setattr(cockpit.Cockpit, "select", lambda self, path, prompt="": None)
 
-    def fill(dialog):
-        dialog.repo.addItem(repo)
-        dialog.repo.setCurrentText(repo)
-        return cockpit.QDialog.Accepted
-
-    monkeypatch.setattr(cockpit.NewSessionDialog, "exec", fill)
     window = cockpit.Cockpit()
-    window.new_session()
+    window.form.select_repo(repo)
+    window.start_from_form()
     assert window.sessions[repo]["name"] == "fresh:main"
+
+
+def test_an_existing_session_is_offered_instead_of_a_new_one(app, monkeypatch, tmp_path):
+    repo = str(tmp_path / "fresh")
+    subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+    monkeypatch.setattr(cockpit.Cockpit, "poll", lambda self: None)
+    monkeypatch.setattr(cockpit.Cockpit, "select", lambda self, path, prompt="": None)
+    window = cockpit.Cockpit()
+    window.form.select_repo(repo)
+    assert window.new_button.text() == "New Session"
+    window.start_from_form()
+    assert window.new_button.text() == "Go to Session"
+    window.form.branch.setCurrentText("other")
+    assert window.new_button.text() == "New Session"
+
+    dialog = cockpit.SuggestionDialog(window, [repo], window.sessions, repo, "", "fix it")
+    ok = dialog.buttons.button(cockpit.QDialogButtonBox.Ok)
+    assert ok.text() == "Go to Session" and "Not sent: fix it" in dialog.message.text()
+    dialog.form.branch.setCurrentText("other")
+    assert ok.text() == "OK" and dialog.message.text() == "First message: fix it"
+
+    window.form.branch.setCurrentText("")
+    window.remove(next(iter(window.sessions)))
+    assert window.new_button.text() == "New Session"
 
 
 @pytest.mark.parametrize("seconds, text", [(59, ""), (240, " · 4m"), (3900, " · 1h 5m")])
@@ -220,14 +239,14 @@ def test_suggested_session_is_shown_once_and_starts_on_ok(app, monkeypatch, tmp_
 
     def confirm(dialog):
         window.take_request()  # poll() while the dialog is open
-        shown.append((dialog.repo.currentText(), dialog.branch.currentText(), dialog.prompt.text()))
+        shown.append((*dialog.form.choice(), dialog.message.text()))
         assert not any(b.autoDefault() or b.isDefault() for b in dialog.buttons.buttons())
         return cockpit.QDialog.Accepted
 
-    monkeypatch.setattr(cockpit.NewSessionDialog, "exec", confirm)
+    monkeypatch.setattr(cockpit.SuggestionDialog, "exec", confirm)
     window.take_request()
     window.take_request()
-    assert shown == [(repo, "", "fix it")]
+    assert shown == [(repo, "", "First message: fix it")]
     assert started == [(repo, "fix it")]
 
 

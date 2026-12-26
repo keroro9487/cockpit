@@ -35,8 +35,9 @@ cd cockpit
 
 ## Using it
 
-- **New Session…**: pick a repository and a branch. With a branch, Claude runs in a worktree of its own,
+- **New Session**: pick a repository and a branch above the button. With a branch, Claude runs in a worktree of its own,
   by default `~/work/ad/wt/<project>/<branch>`. With the branch left empty, it runs in the repository folder.
+  A worktree has one session: where there is one already, the button reads **Go to Session**.
 - **Terminal** opens a shell (PowerShell on Windows) in the session's worktree.
 - Closing the app stops Claude. Picking the session again resumes the conversation.
 - Alt+Up / Down switch sessions, Alt+Left / Right switch tabs, Alt+J jumps to the next session that needs you.

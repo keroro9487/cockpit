@@ -111,6 +111,12 @@ def branch_of(repo):
     return git(repo, "symbolic-ref", "--short", "HEAD").strip() or "HEAD"
 
 
+def checkout_for(repo, branch):
+    """Where a session on that branch runs: the repository folder without one, None if it has no worktree yet."""
+    path = next((p for p, label in worktrees(repo) if label == branch), None) if branch else repo
+    return path and os.path.realpath(path)
+
+
 def dot(color):
     pixmap = QPixmap(12, 12)
     pixmap.fill(Qt.transparent)
@@ -340,59 +346,109 @@ class TodoPanel(QWidget):
         menu.exec(self.list.viewport().mapToGlobal(pos))
 
 
-class NewSessionDialog(QDialog):
-    def __init__(self, parent, repos):
-        super().__init__(parent)
-        self.setWindowTitle("New Session")
-        self.resize(600, 0)
-        self.repo = QComboBox()
-        self.repo.addItems(repos)  # main checkouts
+class BranchBox(QComboBox):
+    """The branches of a repository, read again each time the list is opened: the form stays on screen."""
+
+    def __init__(self):
+        super().__init__(editable=True, insertPolicy=QComboBox.NoInsert)
+        self.repo = None
+
+    def load(self, repo):
+        self.repo = repo
+        self.clear()
+        if repo:
+            self.addItems(git(repo, "for-each-ref", "--sort=-committerdate", "--format=%(refname:short)",
+                              "refs/heads").splitlines())
+        self.setCurrentText("")
+
+    def showPopup(self):
+        typed = self.currentText()
+        self.load(self.repo)
+        self.setCurrentText(typed)
+        super().showPopup()
+
+
+class SessionForm(QWidget):
+    """Repository and branch of a new session."""
+
+    def __init__(self, repos):
+        super().__init__()
+        self.repo = QComboBox(sizeAdjustPolicy=QComboBox.AdjustToMinimumContentsLengthWithIcon,
+                              minimumContentsLength=10)  # a long name must not widen the column
         browse = QPushButton("Browse…", clicked=self.browse, autoDefault=False)
-        self.branch = QComboBox(editable=True)
-        self.branch.lineEdit().setPlaceholderText("Empty: run in the folder itself, without a worktree")
-        self.prompt = QLineEdit(placeholderText="Optional first message to Claude")
+        self.branch = BranchBox()
+        self.branch.lineEdit().setPlaceholderText("Branch (empty: no worktree)")
+        self.branch.setToolTip("With the branch left empty, Claude runs in the repository folder itself")
         row = QHBoxLayout()
         row.addWidget(self.repo, 1)
         row.addWidget(browse)
-        self.buttons = buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        form = QFormLayout(self)
-        form.addRow("Repository", row)
-        form.addRow("Branch", self.branch)
-        form.addRow("Prompt", self.prompt)
-        form.addRow(buttons)
-        self.repo.currentTextChanged.connect(self.load_branches)
-        self.load_branches(self.repo.currentText())
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addLayout(row)
+        lay.addWidget(self.branch)
+        self.repo.currentIndexChanged.connect(lambda _: self.load_branches())
+        for repo in repos:  # main checkouts
+            self.add_repo(repo)
 
-    def suggest(self, repo, branch, prompt):
-        """Fill in what a Claude suggested. It pops up by itself, so Enter must not confirm it."""
-        self.setWindowTitle("New Session, suggested by Claude")
-        if self.repo.findText(repo) < 0:
-            self.repo.addItem(repo)
-        self.repo.setCurrentText(repo)
-        self.branch.setCurrentText(branch)
-        self.prompt.setText(prompt)
-        self.prompt.setCursorPosition(0)
-        for button in self.buttons.buttons():
-            button.setAutoDefault(False)
-            button.setDefault(False)
+    def add_repo(self, repo):
+        """List a repository by its folder name, if it is not there yet, and return its row."""
+        row = self.repo.findData(repo)
+        if row < 0:
+            row, name = self.repo.count(), os.path.basename(repo)
+            self.repo.addItem(f"{name} ({os.path.dirname(repo)})" if self.repo.findText(name) >= 0 else name, repo)
+            self.repo.setItemData(row, repo, Qt.ToolTipRole)
+        return row
+
+    def select_repo(self, repo):
+        self.repo.setCurrentIndex(self.add_repo(repo))
+
+    def load_branches(self):
+        self.repo.setToolTip(self.repo.currentData() or "")
+        self.branch.load(self.repo.currentData())
 
     def browse(self):
         folder = QFileDialog.getExistingDirectory(self, "Repository", os.path.expanduser("~/work"))
         repo = folder and main_checkout(folder)
         if repo:
-            repo = os.path.normpath(repo)
-            if self.repo.findText(repo) < 0:
-                self.repo.addItem(repo)
-            self.repo.setCurrentText(repo)
+            self.select_repo(os.path.normpath(repo))
 
-    def load_branches(self, repo):
-        self.branch.clear()
-        if repo:
-            self.branch.addItems(git(repo, "for-each-ref", "--sort=-committerdate",
-                                           "--format=%(refname:short)", "refs/heads").splitlines())
-        self.branch.setCurrentText("")
+    def choice(self):
+        return self.repo.currentData(), self.branch.currentText().strip()
+
+
+class SuggestionDialog(QDialog):
+    """A session a Claude suggested. It pops up by itself, so Enter must not confirm it."""
+
+    def __init__(self, parent, repos, sessions, repo, branch, prompt):
+        super().__init__(parent)
+        self.setWindowTitle("New Session, suggested by Claude")
+        self.resize(600, 0)
+        self.form = SessionForm(repos)
+        self.form.select_repo(repo)
+        self.form.branch.setCurrentText(branch)
+        self.message = QLabel(f"First message: {prompt}", wordWrap=True, visible=bool(prompt))
+        self.message.setTextFormat(Qt.PlainText)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        for button in self.buttons.buttons():
+            button.setAutoDefault(False)
+            button.setDefault(False)
+        lay = QVBoxLayout(self)
+        lay.addWidget(self.form)
+        lay.addWidget(self.message)
+        lay.addWidget(self.buttons)
+        self.sessions, self.prompt = sessions, prompt
+        self.form.repo.currentIndexChanged.connect(lambda _: self.check())  # after the form has read the branches
+        self.form.branch.currentTextChanged.connect(lambda _: self.check())
+        self.check()
+
+    def check(self):
+        """Say so when OK would only go to a session there is, which does not get the message."""
+        exists = checkout_for(*self.form.choice()) in self.sessions
+        self.buttons.button(QDialogButtonBox.Ok).setText("Go to Session" if exists else "OK")
+        note = "This worktree already has a session. Not sent" if exists else "First message"
+        self.message.setText(f"{note}: {self.prompt}")
 
 
 class SettingsDialog(QDialog):
@@ -454,13 +510,18 @@ class Cockpit(QMainWindow):
         self.list.itemClicked.connect(self.on_session)  # a second click restarts an exited Claude
         self.list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.list.customContextMenuRequested.connect(self.session_menu)
-        new = QPushButton("New Session…", clicked=lambda: self.new_session())  # not clicked's argument
+        self.form = SessionForm(self.repos())
+        self.new_button = QPushButton("New Session", clicked=self.start_from_form)
+        self.form.repo.currentIndexChanged.connect(lambda _: self.update_new_button())
+        self.form.branch.currentTextChanged.connect(lambda _: self.update_new_button())
+        self.form.branch.lineEdit().returnPressed.connect(self.start_from_form)
         self.filter = QLineEdit(placeholderText="Filter sessions", clearButtonEnabled=True)
         self.filter.textChanged.connect(self.apply_filter)
         left = QWidget()
         lay = QVBoxLayout(left)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(new)
+        lay.addWidget(self.form)
+        lay.addWidget(self.new_button)
         lay.addWidget(self.filter)
         lay.addWidget(self.list)
         self.todos = TodoPanel()
@@ -599,6 +660,7 @@ class Cockpit(QMainWindow):
             item.setText(f"{session['name']}\n{os.path.basename(path)} · {text}")
             item.setForeground(QColor(color))
         self.apply_filter()  # names and states change
+        self.update_new_button()
         self.update_command_buttons()
         if changed:
             self.save()
@@ -661,6 +723,7 @@ class Cockpit(QMainWindow):
                 self.list.takeItem(i)
         self.list.setCurrentItem(None)
         self.list.blockSignals(False)
+        self.update_new_button()
         self.show_session(None)
 
     # ------------------------------------------------------------ selected session
@@ -865,24 +928,28 @@ class Cockpit(QMainWindow):
         self.asking = True  # poll() goes on while the dialog is open
         QApplication.alert(self)
         try:
-            self.new_session(request)
+            dialog = SuggestionDialog(self, self.repos(), self.sessions, **request)
+            if dialog.exec() == QDialog.Accepted:
+                self.new_session(*dialog.form.choice(), request["prompt"])
         finally:
             self.asking = False
 
-    def new_session(self, request=None):
-        dialog = NewSessionDialog(self, self.repos())
-        if request:
-            dialog.suggest(**request)
-        if dialog.exec() != QDialog.Accepted:
-            return
-        repo, branch = dialog.repo.currentText(), dialog.branch.currentText().strip()
-        prompt = dialog.prompt.text().strip()
+    def update_new_button(self):
+        repo, branch = self.form.choice()
+        exists = bool(repo) and checkout_for(repo, branch) in self.sessions
+        self.new_button.setText("Go to Session" if exists else "New Session")
+
+    def start_from_form(self):
+        self.new_session(*self.form.choice())
+
+    def new_session(self, repo, branch, prompt=""):
         if not repo or branch.startswith("-"):
             QMessageBox.warning(self, "New Session", "Choose a repository and a valid branch name.")
             return
         self.settings.setValue("repos", sorted({*self.settings.value("repos", [], list), repo}))
         self.save_repos()
-        path = next((p for p, label in worktrees(repo) if label == branch), None) if branch else repo
+        self.form.add_repo(repo)  # a suggestion may name a new one
+        path = checkout_for(repo, branch)
         if path:
             self.start_claude(repo, branch, path, prompt)
             return
@@ -913,6 +980,7 @@ class Cockpit(QMainWindow):
         self.sessions[path] = {"id": str(uuid.uuid4()), "name": f"{os.path.basename(repo)}:{branch or branch_of(repo)}"}
         self.save()
         self.filter.clear()  # the new session must be visible
+        self.form.branch.setCurrentText("")  # not before: after an error it is there to correct
         self.refresh()
         self.select(path, prompt)
 
