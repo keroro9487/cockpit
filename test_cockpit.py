@@ -1,4 +1,5 @@
 import subprocess
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -10,6 +11,7 @@ from PySide6.QtWidgets import QApplication
 import cockpit
 import cockpit_new
 import cockpit_todo
+import git_pane
 
 
 @pytest.fixture(autouse=True)
@@ -345,3 +347,46 @@ def test_font_setting_is_kept_on_ok_and_restored_on_cancel(app, monkeypatch, tmp
         window.edit_settings()
     assert cockpit.Terminal.font_choice[1] == 20
     assert int(window.settings.value("font_size")) == 20
+
+
+@pytest.mark.parametrize("seen, pushed", [(True, True), (False, False)])
+def test_push_offers_force_on_default_branch(app, monkeypatch, tmp_path, seen, pushed):
+    """A rewritten main can be forced over origin's, unless origin has commits this branch never had."""
+    def g(repo, *args):
+        return subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    origin, work, other = tmp_path / "origin.git", tmp_path / "work", tmp_path / "other"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", str(work)], check=True)
+    g(work, "remote", "add", "origin", str(origin))
+    g(work, "commit", "-q", "--allow-empty", "-m", "first")
+    g(work, "push", "-q", "-u", "origin", "main")
+    if not seen:
+        subprocess.run(["git", "clone", "-q", str(origin), str(other)], check=True)
+        g(other, "commit", "-q", "--allow-empty", "-m", "theirs")
+        g(other, "push", "-q")
+        g(work, "fetch", "-q")
+    g(work, "commit", "-q", "--amend", "--allow-empty", "-m", "rewritten")
+    remote = g(origin, "rev-parse", "main")
+
+    asked, warned = [], []
+
+    def click_force(box):
+        asked.append(box.text())
+        next(b for b in box.buttons() if b.text() == "Force Push").click()
+
+    monkeypatch.setattr(git_pane.QMessageBox, "exec", click_force)
+    monkeypatch.setattr(git_pane.QMessageBox, "warning", lambda parent, title, text: warned.append(text))
+    panel = cockpit.GitPanel()
+    panel.set_repo(str(work))
+    panel.push()
+    deadline = time.monotonic() + 30
+    while not (warned or g(origin, "rev-parse", "main") != remote) and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.05)
+    panel.set_repo(None)
+
+    assert len(asked) == 1 and "default branch" in asked[0]
+    assert (g(origin, "rev-parse", "main") == g(work, "rev-parse", "main")) is pushed
+    assert bool(warned) is not pushed

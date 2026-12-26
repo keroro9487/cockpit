@@ -495,12 +495,14 @@ class GitPanel(QMainWindow):
                 return
             branch = git(repo, "symbolic-ref", "-q", "HEAD").strip()
             default = (default_remote_branch(repo) or "").removeprefix("refs/remotes/origin/")
-            if "(non-fast-forward)" not in out or branch == f"refs/heads/{default}":
+            if "(non-fast-forward)" not in out:
                 QMessageBox.warning(self, "Push", f"git push failed in {repo}:\n{out}")
                 return
+            shared = (f"{default} is the default branch: everyone who works from it gets the rewritten history."
+                      "\n\n" if branch == f"refs/heads/{default}" else "")
             box = QMessageBox(QMessageBox.Warning, "Push",
                               "The remote branch has commits that yours does not, as after a rebase or an edited "
-                              f"message.\n\nForce push to replace them?\n\n{out}", QMessageBox.Cancel, self)
+                              f"message.\n\n{shared}Force push to replace them?\n\n{out}", QMessageBox.Cancel, self)
             confirm = box.addButton("Force Push", QMessageBox.DestructiveRole)
             box.setDefaultButton(QMessageBox.Cancel)
             box.exec()
