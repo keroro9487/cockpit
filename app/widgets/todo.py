@@ -4,8 +4,8 @@ from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QStyle,
                                QStyledItemDelegate, QStyleOptionViewItem, QVBoxLayout, QWidget)
 
-import cockpit_todo
-from icons import star_icon
+from app.cli import todo as cli_todo
+from app.widgets.icons import star_icon
 
 
 STAR_ROLE = Qt.UserRole + 1  # Qt.UserRole holds the task id
@@ -73,7 +73,7 @@ class TodoList(QListWidget):
         """Move item's task in front of the task shown at row or, below the separator, the next one."""
         if item and item.data(Qt.UserRole) is not None:
             after = (self.item(i).data(Qt.UserRole) for i in range(row, self.count()))
-            cockpit_todo.move(item.data(Qt.UserRole), next((n for n in after if n is not None), None))
+            cli_todo.move(item.data(Qt.UserRole), next((n for n in after if n is not None), None))
             self.parent().load()
 
 
@@ -104,7 +104,7 @@ class TodoPanel(QWidget):
         """Show the file's tasks. Rows are reused, so this is safe inside the list's own signals."""
         if self.list.state() == QAbstractItemView.EditingState:  # would throw away what is being typed
             return
-        todos = cockpit_todo.load()
+        todos = cli_todo.load()
         current = self.list.currentItem() and self.list.currentItem().data(Qt.UserRole)
         done = [t for t in todos if t["done"]]
         rows = [t for t in todos if not t["done"]] + ([None] + done if done else [])  # None: the separator
@@ -138,10 +138,10 @@ class TodoPanel(QWidget):
         self.list.blockSignals(False)
 
     def add(self):
-        cockpit_todo.add(self.entry.text())
+        cli_todo.add(self.entry.text())
         self.entry.clear()
         self.load()
-        last = sum(not t["done"] for t in cockpit_todo.load()) - 1  # the new task ends the open ones
+        last = sum(not t["done"] for t in cli_todo.load()) - 1  # the new task ends the open ones
         if last >= 0:
             self.list.scrollToItem(self.list.item(last))
 
@@ -150,17 +150,17 @@ class TodoPanel(QWidget):
         text = " ".join(item.text().split())
         if text:  # an emptied task keeps its old text
             fields["text"] = text
-        cockpit_todo.update(item.data(Qt.UserRole), **fields)
+        cli_todo.update(item.data(Qt.UserRole), **fields)
         self.load()
 
     def toggle_star(self, item):
         if item and item.data(Qt.UserRole) is not None:
-            cockpit_todo.update(item.data(Qt.UserRole), star=not item.data(STAR_ROLE))
+            cli_todo.update(item.data(Qt.UserRole), star=not item.data(STAR_ROLE))
             self.load()
 
     def delete(self, item):
         if item and item.data(Qt.UserRole) is not None:
-            cockpit_todo.remove(item.data(Qt.UserRole))
+            cli_todo.remove(item.data(Qt.UserRole))
             self.load()
 
     def menu(self, pos):
@@ -170,8 +170,8 @@ class TodoPanel(QWidget):
         if number is not None:
             star = not item.data(STAR_ROLE)
             menu.addAction("Star" if star else "Unstar").triggered.connect(
-                lambda: (cockpit_todo.update(number, star=star), self.load()))
-            menu.addAction("Delete").triggered.connect(lambda: (cockpit_todo.remove(number), self.load()))
+                lambda: (cli_todo.update(number, star=star), self.load()))
+            menu.addAction("Delete").triggered.connect(lambda: (cli_todo.remove(number), self.load()))
         menu.addAction("Delete all done").triggered.connect(
-            lambda: (cockpit_todo.remove(*[t["id"] for t in cockpit_todo.load() if t["done"]]), self.load()))
+            lambda: (cli_todo.remove(*[t["id"] for t in cli_todo.load() if t["done"]]), self.load()))
         menu.exec(self.list.viewport().mapToGlobal(pos))

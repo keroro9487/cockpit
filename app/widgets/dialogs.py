@@ -6,8 +6,8 @@ from PySide6.QtGui import QFont, QFontInfo
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFontComboBox, QFormLayout,
                                QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
-from session_form import SessionForm
-from sessions import ASK_DIR, COMMIT_MODELS, checkout_for
+from app.sessions import ASK_DIR, COMMIT_MODELS, checkout_for
+from app.widgets.session_form import SessionForm
 
 
 class SuggestionDialog(QDialog):

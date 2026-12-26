@@ -13,16 +13,16 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, 
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter,
                                QStackedWidget, QTabBar, QTabWidget, QToolBar, QVBoxLayout, QWidget)
 
-import cockpit_new
-from dialogs import SettingsDialog, SuggestionDialog
-from git_ops import main_checkout
-from git_pane import GitPanel
-from icons import clear_icon, commit_icon, compact_icon, dot, terminal_icon
-from session_form import SessionForm
-from sessions import (ASK_DIR, COMMIT_PROMPT, COMMIT_TOOLS, age_label, branch_of, checkout_for, checkout_of,
+from app.cli import new as cli_new
+from app.git.ops import main_checkout
+from app.git.pane import GitPanel
+from app.sessions import (ASK_DIR, COMMIT_PROMPT, COMMIT_TOOLS, age_label, branch_of, checkout_for, checkout_of,
                       claude_argv, has_transcript, session_color, shell_argv, status_label, worktree_command)
-from terminal import DEFAULT_FONT, Terminal
-from todo_panel import TodoPanel
+from app.terminal.terminal import DEFAULT_FONT, Terminal
+from app.widgets.dialogs import SettingsDialog, SuggestionDialog
+from app.widgets.icons import clear_icon, commit_icon, compact_icon, dot, terminal_icon
+from app.widgets.session_form import SessionForm
+from app.widgets.todo import TodoPanel
 
 POLL_MS = 2000
 
@@ -45,7 +45,7 @@ class Cockpit(QMainWindow):
         self.asking = False  # a suggested session is on screen
         Terminal.font_choice = (self.settings.value("font_family", DEFAULT_FONT),
                                 int(self.settings.value("font_size", 16)))
-        for stale in glob.glob(os.path.join(cockpit_new.REQUESTS, "*.json")):  # sent while the app was closed
+        for stale in glob.glob(os.path.join(cli_new.REQUESTS, "*.json")):  # sent while the app was closed
             os.remove(stale)
 
         self.list = QListWidget()
@@ -475,21 +475,21 @@ class Cockpit(QMainWindow):
 
     def repos(self):
         saved = self.settings.value("repos", [], list)
-        cloned = cockpit_new.cloned_in(self.settings.value("repos_dir", ""))
+        cloned = cli_new.cloned_in(self.settings.value("repos_dir", ""))
         found = {os.path.normpath(m) for r in (*saved, *cloned) if os.path.isdir(r) and (m := main_checkout(r))}
         return sorted(found, key=os.path.basename)
 
     def save_repos(self):
-        """For `cockpit_new.py --list`."""
-        os.makedirs(cockpit_new.STATE, exist_ok=True)
-        with open(os.path.join(cockpit_new.STATE, "repos.json"), "w") as f:
+        """For `cli/new.py --list`."""
+        os.makedirs(cli_new.STATE, exist_ok=True)
+        with open(os.path.join(cli_new.STATE, "repos.json"), "w") as f:
             json.dump(self.repos(), f)
-        with open(os.path.join(cockpit_new.STATE, cockpit_new.REPOS_FOLDER), "w", encoding="utf-8") as f:
+        with open(os.path.join(cli_new.STATE, cli_new.REPOS_FOLDER), "w", encoding="utf-8") as f:
             f.write(self.settings.value("repos_dir", ""))
 
     def take_request(self):
         """Show the oldest session a Claude suggested, one at a time."""
-        requests = sorted(glob.glob(os.path.join(cockpit_new.REQUESTS, "*.json")))
+        requests = sorted(glob.glob(os.path.join(cli_new.REQUESTS, "*.json")))
         if self.asking or not requests:
             return
         with open(requests[0]) as f:
@@ -613,6 +613,3 @@ def main():
     window.show()
     sys.exit(app.exec())
 
-
-if __name__ == "__main__":
-    main()

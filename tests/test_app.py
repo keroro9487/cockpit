@@ -8,12 +8,12 @@ from PySide6.QtGui import QAction
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialogButtonBox, QStyleOptionViewItem
 
-import cockpit
-import cockpit_new
-import cockpit_todo
-import git_pane
-import sessions
-import todo_panel
+from app import sessions
+from app import window as main_window
+from app.cli import new as cli_new
+from app.cli import todo as cli_todo
+from app.git import pane as git_pane
+from app.widgets import todo as todo_panel
 
 
 @pytest.fixture(autouse=True)
@@ -24,10 +24,10 @@ def state(monkeypatch, tmp_path):
         def __init__(self, organization, application):
             super().__init__(str(tmp_path / f"{organization}.{application}.ini"), QSettings.IniFormat)
 
-    monkeypatch.setattr(cockpit, "QSettings", Ini)
-    monkeypatch.setattr(cockpit_new, "STATE", str(tmp_path / "state"))
-    monkeypatch.setattr(cockpit_new, "REQUESTS", str(tmp_path / "state/requests"))
-    monkeypatch.setattr(cockpit_new, "NOTES", str(tmp_path / "repos.md"))
+    monkeypatch.setattr(main_window, "QSettings", Ini)
+    monkeypatch.setattr(cli_new, "STATE", str(tmp_path / "state"))
+    monkeypatch.setattr(cli_new, "REQUESTS", str(tmp_path / "state/requests"))
+    monkeypatch.setattr(cli_new, "NOTES", str(tmp_path / "repos.md"))
 
 
 @pytest.fixture(scope="module")
@@ -42,13 +42,13 @@ def app():
     ({}, "starting"),
 ])
 def test_status_label(entry, text):
-    assert cockpit.status_label(entry)[0] == text
+    assert main_window.status_label(entry)[0] == text
 
 
 def test_git_panel_follows_repo_and_takes_no_shortcuts(app, tmp_path):
     subprocess.run(["git", "init", "-q", tmp_path], check=True)
     (tmp_path / "new.txt").write_text("x\n")
-    panel = cockpit.GitPanel()
+    panel = main_window.GitPanel()
     assert all(a.shortcut().isEmpty() for a in panel.findChildren(QAction))
     panel.set_repo(str(tmp_path))
     assert "Local changes" in panel.log.topLevelItem(0).text(1)
@@ -57,12 +57,12 @@ def test_git_panel_follows_repo_and_takes_no_shortcuts(app, tmp_path):
 
 
 def test_sessions_are_kept_and_nothing_runs_until_picked(app, monkeypatch, tmp_path):
-    monkeypatch.setattr(cockpit.Cockpit, "poll", lambda self: None)
-    first = cockpit.Cockpit()
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    first = main_window.Cockpit()
     first.sessions = {"/tmp/b": {"id": "2", "name": "B"}, "/tmp/a": {"id": "1", "name": "A"}}
     first.save()
     first.settings.sync()
-    window = cockpit.Cockpit()
+    window = main_window.Cockpit()
     assert [window.list.item(i).text() for i in range(window.list.count())] == ["B\nb · closed", "A\na · closed"]
     assert window.current is None and not window.terminals
     window.remove("/tmp/b")
@@ -72,22 +72,22 @@ def test_sessions_are_kept_and_nothing_runs_until_picked(app, monkeypatch, tmp_p
 def test_resume_only_a_conversation_that_exists(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))  # what Windows reads
-    assert cockpit.claude_argv("x", "n")[1] == "--session-id"
+    assert main_window.claude_argv("x", "n")[1] == "--session-id"
     (tmp_path / ".claude/projects/p").mkdir(parents=True)
     (tmp_path / ".claude/projects/p/x.jsonl").write_text("")
-    argv = cockpit.claude_argv("x", "n", "hi")
+    argv = main_window.claude_argv("x", "n", "hi")
     assert argv[:6] == ["claude", "--resume", "x", "--name", "n", "--append-system-prompt"]
-    assert f"{sessions.script_command('cockpit_new.py')} --list" in argv[6] and "{" not in argv[6]
+    assert f"{sessions.script_command('cli/new.py')} --list" in argv[6] and "{" not in argv[6]
     assert argv[7:] == ["--", "hi"]
 
 
 def test_repo_without_commits_runs_in_its_own_folder(app, monkeypatch, tmp_path):
     repo = str(tmp_path / "fresh")
     subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
-    monkeypatch.setattr(cockpit.Cockpit, "poll", lambda self: None)
-    monkeypatch.setattr(cockpit.Cockpit, "select", lambda self, path, prompt="": None)
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    monkeypatch.setattr(main_window.Cockpit, "select", lambda self, path, prompt="": None)
 
-    window = cockpit.Cockpit()
+    window = main_window.Cockpit()
     window.form.select_repo(repo)
     window.start_from_form()
     assert window.sessions[repo]["name"] == "fresh:main"
@@ -96,9 +96,9 @@ def test_repo_without_commits_runs_in_its_own_folder(app, monkeypatch, tmp_path)
 def test_an_existing_session_is_offered_instead_of_a_new_one(app, monkeypatch, tmp_path):
     repo = str(tmp_path / "fresh")
     subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
-    monkeypatch.setattr(cockpit.Cockpit, "poll", lambda self: None)
-    monkeypatch.setattr(cockpit.Cockpit, "select", lambda self, path, prompt="": None)
-    window = cockpit.Cockpit()
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    monkeypatch.setattr(main_window.Cockpit, "select", lambda self, path, prompt="": None)
+    window = main_window.Cockpit()
     window.form.select_repo(repo)
     assert window.new_button.text() == "New Session"
     window.start_from_form()
@@ -106,7 +106,7 @@ def test_an_existing_session_is_offered_instead_of_a_new_one(app, monkeypatch, t
     window.form.branch.setCurrentText("other")
     assert window.new_button.text() == "New Session"
 
-    dialog = cockpit.SuggestionDialog(window, [repo], window.sessions, repo, "", "fix it")
+    dialog = main_window.SuggestionDialog(window, [repo], window.sessions, repo, "", "fix it")
     ok = dialog.buttons.button(QDialogButtonBox.Ok)
     assert ok.text() == "Go to Session" and "Not sent: fix it" in dialog.message.text()
     dialog.form.branch.setCurrentText("other")
@@ -119,16 +119,16 @@ def test_an_existing_session_is_offered_instead_of_a_new_one(app, monkeypatch, t
 
 @pytest.mark.parametrize("seconds, text", [(59, ""), (240, " · 4m"), (3900, " · 1h 5m")])
 def test_age_label(seconds, text):
-    assert cockpit.age_label(seconds) == text
+    assert main_window.age_label(seconds) == text
 
 
 @pytest.fixture
 def two(app, monkeypatch, tmp_path):
     """A window with two sessions whose Claude status the test sets."""
-    monkeypatch.setattr(cockpit.Cockpit, "poll", lambda self: None)
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
     status = {"/tmp/a": "busy", "/tmp/b": "busy"}
-    monkeypatch.setattr(cockpit.Cockpit, "live", lambda self, path: {"status": status.get(path)})
-    window = cockpit.Cockpit()
+    monkeypatch.setattr(main_window.Cockpit, "live", lambda self, path: {"status": status.get(path)})
+    window = main_window.Cockpit()
     window.sessions = {path: {"id": path, "name": path} for path in status}
     window.refresh()
     return window, status
@@ -137,7 +137,7 @@ def two(app, monkeypatch, tmp_path):
 def test_flash_when_a_session_needs_you_or_finishes(two, monkeypatch):
     window, status = two
     flashes = []
-    monkeypatch.setattr(cockpit.QApplication, "alert", lambda *a: flashes.append(1))
+    monkeypatch.setattr(main_window.QApplication, "alert", lambda *a: flashes.append(1))
     for state, total in (("waiting", 1), ("waiting", 1), ("busy", 1), ("idle", 2)):
         status["/tmp/a"] = state
         window.refresh()
@@ -148,11 +148,11 @@ def test_commands_are_sent_only_to_an_idle_claude(two, monkeypatch):
     window, status = two
     sent = []
     pty = SimpleNamespace(input=sent.append, exited=False)
-    window.terminals["/tmp/a"] = terminal = cockpit.QWidget()
+    window.terminals["/tmp/a"] = terminal = main_window.QWidget()
     terminal.pty = pty
     window.tabs_of("/tmp/a").addTab(terminal, "Claude")
     window.current = "/tmp/a"
-    monkeypatch.setattr(cockpit.QTimer, "singleShot", lambda ms, context, run: run())
+    monkeypatch.setattr(main_window.QTimer, "singleShot", lambda ms, context, run: run())
     compact, clear = window.command_buttons
 
     for state in ("busy", "waiting"):
@@ -168,7 +168,7 @@ def test_commands_are_sent_only_to_an_idle_claude(two, monkeypatch):
     clear.click()
     assert sent == ["\x15/compact", "\r", "\x15/clear", "\r"]
 
-    assert window.git.findChild(cockpit.QToolBar).actions()[0] is window.commit_button
+    assert window.git.findChild(main_window.QToolBar).actions()[0] is window.commit_button
 
 
 @pytest.mark.parametrize("model", ["", "haiku"])
@@ -176,21 +176,21 @@ def test_ai_commit_leaves_the_chat_alone(two, monkeypatch, model):
     window, status = two
     sent, started, shown = [], [], []
     monkeypatch.setattr(window, "run", lambda title, cwd, argv, then: started.append((cwd, argv, then)))
-    monkeypatch.setattr(cockpit.QMessageBox, "information", lambda parent, title, text: shown.append(text))
-    window.terminals["/tmp/a"] = chat = cockpit.QWidget()
+    monkeypatch.setattr(main_window.QMessageBox, "information", lambda parent, title, text: shown.append(text))
+    window.terminals["/tmp/a"] = chat = main_window.QWidget()
     chat.pty = SimpleNamespace(input=sent.append, exited=False)
     window.tabs_of("/tmp/a").addTab(chat, "Claude")
     window.current = "/tmp/a"
     status["/tmp/a"] = "idle"
     window.refresh()
     window.settings.setValue("commit_model", model)
-    monkeypatch.setattr(cockpit, "has_transcript", lambda session_id: True)
+    monkeypatch.setattr(main_window, "has_transcript", lambda session_id: True)
 
     window.commit_button.trigger()
     window.refresh()
     assert not window.commit_button.isEnabled()  # until it is done
     (cwd, argv, then), = started
-    assert cwd == "/tmp/a" and argv[:3] == ["claude", "-p", cockpit.COMMIT_PROMPT]
+    assert cwd == "/tmp/a" and argv[:3] == ["claude", "-p", main_window.COMMIT_PROMPT]
     assert (argv[argv.index("--model") + 1] if "--model" in argv else "") == model and "--fork-session" in argv
     assert not sent and window.tabs_of("/tmp/a").count() == 1
 
@@ -228,23 +228,23 @@ def test_filter_hides_sessions_and_keys_skip_them(two):
 def test_suggested_session_is_shown_once_and_starts_on_ok(app, monkeypatch, tmp_path, capsys):
     repo = str(tmp_path / "work/fresh")
     subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
-    monkeypatch.setattr(cockpit.Cockpit, "poll", lambda self: None)
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
     started, shown = [], []
-    monkeypatch.setattr(cockpit.Cockpit, "select", lambda self, path, prompt="": started.append((path, prompt)))
-    cockpit.QSettings("claude_cockpit", "cockpit").setValue("repos_dir", str(tmp_path / "work"))
-    window = cockpit.Cockpit()
+    monkeypatch.setattr(main_window.Cockpit, "select", lambda self, path, prompt="": started.append((path, prompt)))
+    main_window.QSettings("claude_cockpit", "cockpit").setValue("repos_dir", str(tmp_path / "work"))
+    window = main_window.Cockpit()
 
-    cockpit_new.main(["--list"])
+    cli_new.main(["--list"])
     assert repo in capsys.readouterr().out
-    cockpit_new.main(["--repo", "fresh", "--prompt", "fix\n  it"])
+    cli_new.main(["--repo", "fresh", "--prompt", "fix\n  it"])
 
     def confirm(dialog):
         window.take_request()  # poll() while the dialog is open
         shown.append((*dialog.form.choice(), dialog.message.text()))
         assert not any(b.autoDefault() or b.isDefault() for b in dialog.buttons.buttons())
-        return cockpit.QDialog.Accepted
+        return main_window.QDialog.Accepted
 
-    monkeypatch.setattr(cockpit.SuggestionDialog, "exec", confirm)
+    monkeypatch.setattr(main_window.SuggestionDialog, "exec", confirm)
     window.take_request()
     window.take_request()
     assert shown == [(repo, "", "First message: fix it")]
@@ -254,24 +254,24 @@ def test_suggested_session_is_shown_once_and_starts_on_ok(app, monkeypatch, tmp_
 @pytest.mark.parametrize("args", [["--repo", "nowhere"], ["--repo", ".", "--branch", "a b"]])
 def test_bad_suggestion_is_refused(args):
     with pytest.raises(SystemExit) as refused:
-        cockpit_new.main(args)
+        cli_new.main(args)
     assert refused.value.code
-    assert not cockpit_new.glob.glob(cockpit_new.REQUESTS + "/*")
+    assert not cli_new.glob.glob(cli_new.REQUESTS + "/*")
 
 
 @pytest.mark.parametrize("answer, closes", [("No", False), ("Yes", True)])
 def test_close_asks_while_claude_is_not_finished(two, monkeypatch, answer, closes):
     window, _ = two
-    monkeypatch.setattr(cockpit.QMessageBox, "question", lambda *a: getattr(cockpit.QMessageBox, answer))
+    monkeypatch.setattr(main_window.QMessageBox, "question", lambda *a: getattr(main_window.QMessageBox, answer))
     assert window.close() is closes
 
 
 def test_side_chat_starts_on_click_and_is_resumed(app, monkeypatch, tmp_path):
-    monkeypatch.setattr(cockpit.Cockpit, "poll", lambda self: None)
-    monkeypatch.setattr(cockpit, "ASK_DIR", str(tmp_path / "ask"))
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    monkeypatch.setattr(main_window, "ASK_DIR", str(tmp_path / "ask"))
     started = []
 
-    class Fake(cockpit.QWidget):
+    class Fake(main_window.QWidget):
         def __init__(self, cwd, argv):
             super().__init__()
             started.append((cwd, argv[2]))
@@ -280,64 +280,64 @@ def test_side_chat_starts_on_click_and_is_resumed(app, monkeypatch, tmp_path):
         def dispose(self):
             pass
 
-    monkeypatch.setattr(cockpit, "Terminal", Fake)
-    window = cockpit.Cockpit()
+    monkeypatch.setattr(main_window, "Terminal", Fake)
+    window = main_window.Cockpit()
     assert not started
     window.side.tabBarClicked.emit(1)
     window.side.tabBarClicked.emit(1)
     assert started == [(str(tmp_path / "ask"), window.ask_id)] and window.side.currentIndex() == 1
     window.others = [{"pid": 7, "status": "busy"}]
-    monkeypatch.setattr(cockpit.QMessageBox, "question", lambda *a: cockpit.QMessageBox.No)
+    monkeypatch.setattr(main_window.QMessageBox, "question", lambda *a: main_window.QMessageBox.No)
     assert not window.close()
     window.ask.pty.exited = True
     window.open_ask()
     assert len(started) == 2
     window.settings.sync()
-    assert cockpit.Cockpit().ask_id == window.ask_id
+    assert main_window.Cockpit().ask_id == window.ask_id
 
 
 def test_todo_list_is_shared_by_app_and_claude(app, capsys):
-    panel = cockpit.TodoPanel()
+    panel = main_window.TodoPanel()
     panel.entry.setText("  write   tests ")
     panel.add()
-    cockpit_todo.main(["add", "review PR"])
+    cli_todo.main(["add", "review PR"])
     panel.load()
     assert [panel.list.item(i).text() for i in range(panel.list.count())] == ["write tests", "review PR"]
 
     panel.list.item(1).setText("review the PR")
-    panel.list.item(0).setCheckState(cockpit.Qt.Checked)
+    panel.list.item(0).setCheckState(main_window.Qt.Checked)
     capsys.readouterr()
-    cockpit_todo.main(["list"])
+    cli_todo.main(["list"])
     assert capsys.readouterr().out == "  1 [x] write tests\n  2 [ ] review the PR\n"
     assert panel.list.item(2).font().strikeOut()
 
     panel.toggle_star(panel.list.item(0))
-    assert panel.list.item(0).data(cockpit.Qt.BackgroundRole) == cockpit.QColor(todo_panel.STAR_BACKGROUND)
+    assert panel.list.item(0).data(main_window.Qt.BackgroundRole) == main_window.QColor(todo_panel.STAR_BACKGROUND)
     assert panel.list.item(0).text() == "review the PR"  # the star is only drawn
     capsys.readouterr()
-    cockpit_todo.main(["list"])
+    cli_todo.main(["list"])
     assert "  2 [ ] ★ review the PR\n" in capsys.readouterr().out
-    cockpit_todo.main(["unstar", "2"])
+    cli_todo.main(["unstar", "2"])
     panel.load()
-    assert panel.list.item(0).data(cockpit.Qt.BackgroundRole) is None
-    cockpit_todo.main(["star", "2"])
+    assert panel.list.item(0).data(main_window.Qt.BackgroundRole) is None
+    cli_todo.main(["star", "2"])
 
-    assert [panel.list.item(i).data(cockpit.Qt.UserRole) for i in range(3)] == [2, None, 1]  # done ones below
+    assert [panel.list.item(i).data(main_window.Qt.UserRole) for i in range(3)] == [2, None, 1]  # done ones below
     panel.delete(panel.list.item(1))  # the separator is not a task
     assert panel.list.count() == 3
 
     panel.delete(panel.list.item(2))
-    cockpit_todo.main(["done", "2"])
+    cli_todo.main(["done", "2"])
     panel.load()
-    assert panel.list.count() == 2 and panel.list.item(1).checkState() == cockpit.Qt.Checked
+    assert panel.list.count() == 2 and panel.list.item(1).checkState() == main_window.Qt.Checked
     with pytest.raises(SystemExit):
-        cockpit_todo.main(["rm", "1"])
+        cli_todo.main(["rm", "1"])
 
 
 def test_todo_drag_and_star_click(app):
     for text in ("a", "b", "c"):
-        cockpit_todo.add(text)
-    panel = cockpit.TodoPanel()
+        cli_todo.add(text)
+    panel = main_window.TodoPanel()
     texts = lambda: [panel.list.item(i).text() for i in range(panel.list.count())]
     panel.list.drop_at(panel.list.item(2), 0)
     assert texts() == ["c", "a", "b"]
@@ -353,19 +353,19 @@ def test_todo_drag_and_star_click(app):
     option.features |= QStyleOptionViewItem.HasCheckIndicator
     pos = delegate.star_rect(option, index).center()
     for starred in (True, False):
-        QTest.mouseClick(panel.list.viewport(), cockpit.Qt.LeftButton, pos=pos)
-        assert cockpit_todo.load()[1].get("star") is starred
+        QTest.mouseClick(panel.list.viewport(), main_window.Qt.LeftButton, pos=pos)
+        assert cli_todo.load()[1].get("star") is starred
 
 
 def test_font_setting_is_kept_on_ok_and_restored_on_cancel(app, monkeypatch, tmp_path):
-    monkeypatch.setattr(cockpit.Cockpit, "poll", lambda self: None)
-    monkeypatch.setattr(cockpit.Terminal, "font_choice", cockpit.Terminal.font_choice)
-    window = cockpit.Cockpit()
-    for answer, size in ((cockpit.QDialog.Accepted, 20), (cockpit.QDialog.Rejected, 30)):
-        monkeypatch.setattr(cockpit.SettingsDialog, "exec",
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    monkeypatch.setattr(main_window.Terminal, "font_choice", main_window.Terminal.font_choice)
+    window = main_window.Cockpit()
+    for answer, size in ((main_window.QDialog.Accepted, 20), (main_window.QDialog.Rejected, 30)):
+        monkeypatch.setattr(main_window.SettingsDialog, "exec",
                             lambda dialog, size=size, answer=answer: dialog.size.setValue(size) or answer)
         window.edit_settings()
-    assert cockpit.Terminal.font_choice[1] == 20
+    assert main_window.Terminal.font_choice[1] == 20
     assert int(window.settings.value("font_size")) == 20
 
 
@@ -398,7 +398,7 @@ def test_push_offers_force_on_default_branch(app, monkeypatch, tmp_path, seen, p
 
     monkeypatch.setattr(git_pane.QMessageBox, "exec", click_force)
     monkeypatch.setattr(git_pane.QMessageBox, "warning", lambda parent, title, text: warned.append(text))
-    panel = cockpit.GitPanel()
+    panel = main_window.GitPanel()
     panel.set_repo(str(work))
     panel.push()
     deadline = time.monotonic() + 30
@@ -415,11 +415,11 @@ def test_push_offers_force_on_default_branch(app, monkeypatch, tmp_path, seen, p
 def test_worktree_folder_is_asked_for_once(app, monkeypatch, tmp_path):
     repo, folder = str(tmp_path / "proj"), str(tmp_path / "trees")
     subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
-    monkeypatch.setattr(cockpit.Cockpit, "poll", lambda self: None)
-    window = cockpit.Cockpit()
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    window = main_window.Cockpit()
     asked, created = [], []
     answers = iter(["", folder])
-    monkeypatch.setattr(cockpit.QFileDialog, "getExistingDirectory", lambda *a: asked.append(1) or next(answers))
+    monkeypatch.setattr(main_window.QFileDialog, "getExistingDirectory", lambda *a: asked.append(1) or next(answers))
     monkeypatch.setattr(window, "run", lambda title, cwd, argv, then: created.append(argv))
 
     window.new_session(repo, "one")  # cancelled
@@ -427,23 +427,23 @@ def test_worktree_folder_is_asked_for_once(app, monkeypatch, tmp_path):
     window.new_session(repo, "two")
     window.new_session(repo, "three")
     assert len(asked) == 2
-    assert [argv[-1] for argv in created] == [cockpit.os.path.join(folder, "proj", b) for b in ("two", "three")]
+    assert [argv[-1] for argv in created] == [main_window.os.path.join(folder, "proj", b) for b in ("two", "three")]
 
 
 def test_path_settings_are_kept_and_applied(app, monkeypatch, tmp_path):
     repo = str(tmp_path / "repos/proj")
     subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
-    monkeypatch.setattr(cockpit.Cockpit, "poll", lambda self: None)
-    window = cockpit.Cockpit()
-    assert window.form.repo.count() == 0 and cockpit_new.known_repos() == []
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    window = main_window.Cockpit()
+    assert window.form.repo.count() == 0 and cli_new.known_repos() == []
 
     def fill(dialog):
         dialog.paths["repos_dir"].line.setText(str(tmp_path / "repos"))
         dialog.paths["diff_tool"].line.setText(" code --wait --diff ")
-        return cockpit.QDialog.Accepted
+        return main_window.QDialog.Accepted
 
-    monkeypatch.setattr(cockpit.SettingsDialog, "exec", fill)
+    monkeypatch.setattr(main_window.SettingsDialog, "exec", fill)
     window.edit_settings()
-    assert window.form.repo.itemData(0) == repo and cockpit_new.known_repos() == [repo]
+    assert window.form.repo.itemData(0) == repo and cli_new.known_repos() == [repo]
     assert window.git.diff_tool == "code --wait --diff"
-    assert cockpit.Cockpit().git.diff_tool == "code --wait --diff"
+    assert main_window.Cockpit().git.diff_tool == "code --wait --diff"

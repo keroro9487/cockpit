@@ -1,6 +1,6 @@
 """The git side of the git pane: run git and parse what it says. No Qt in here.
 
-From git_ui, MIT license, see gitui.LICENSE."""
+From git_ui, MIT license, see LICENSE."""
 import os
 import re
 import shlex

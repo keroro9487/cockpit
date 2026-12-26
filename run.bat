@@ -1,2 +1,2 @@
 @echo off
-"%~dp0.venv\Scripts\python.exe" "%~dp0cockpit.py" %*
+"%~dp0.venv\Scripts\python.exe" "%~dp0app" %*

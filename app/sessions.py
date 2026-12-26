@@ -7,8 +7,8 @@ import zlib
 
 from PySide6.QtCore import QStandardPaths
 
-import cockpit_new
-from git_ops import git, worktrees
+from app.cli import new as cli_new
+from app.git.ops import git, worktrees
 
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -74,9 +74,9 @@ def claude_argv(session_id, name, prompt="", worktree_dir=""):
     """Resume the conversation if it has a transcript, else start one under that id."""
     how = "--resume" if has_transcript(session_id) else "--session-id"
     with open(os.path.join(HERE, "instructions.md"), encoding="utf-8") as f:
-        instructions = f.read().replace("{script}", script_command("cockpit_new.py"))
-    instructions = instructions.replace("{todo}", script_command("cockpit_todo.py"))
-    instructions = instructions.replace("{notes}", cockpit_new.NOTES)
+        instructions = f.read().replace("{script}", script_command("cli/new.py"))
+    instructions = instructions.replace("{todo}", script_command("cli/todo.py"))
+    instructions = instructions.replace("{notes}", cli_new.NOTES)
     worktrees_in = worktree_dir.replace("\\", "/") or "a folder the app asks the user for"
     instructions = instructions.replace("{worktrees}", worktrees_in)
     return ["claude", how, session_id, "--name", name, "--append-system-prompt", instructions,

@@ -1,6 +1,6 @@
 """The git pane.
 
-From git_ui, MIT license, see gitui.LICENSE."""
+From git_ui, MIT license, see LICENSE."""
 import os
 import shutil
 import sys
@@ -14,11 +14,11 @@ from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QHB
                                QStyle, QStyleOptionViewItem, QStyledItemDelegate, QTextBrowser, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from git_ops import (LOG_DATE, LOG_FORMAT, ai_input, change_marks, checkout_state, commit_message,
-                     default_remote_branch, diff_revs, diff_tool, difftool_command, discard, edit_check, git, graph_rows,
-                     in_progress, is_ancestor, parse_log, parse_name_status, parse_refs, push_args, rebase_targets,
-                     rebasing, reword, side_by_side, split_status, stage, stash_apply, stash_drop, stash_push, stashes,
-                     unstage)
+from app.git.ops import (LOG_DATE, LOG_FORMAT, ai_input, change_marks, checkout_state, commit_message,
+                         default_remote_branch, diff_revs, diff_tool, difftool_command, discard, edit_check, git, graph_rows,
+                         in_progress, is_ancestor, parse_log, parse_name_status, parse_refs, push_args, rebase_targets,
+                         rebasing, reword, side_by_side, split_status, stage, stash_apply, stash_drop, stash_push, stashes,
+                         unstage)
 
 AI_TOOL = "claude"
 # No tools, hooks or settings: the diff is untrusted input

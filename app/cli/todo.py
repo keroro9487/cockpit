@@ -7,7 +7,10 @@ import os
 import sys
 import time
 
-import cockpit_new
+if not __package__:  # run by path, as a Claude does: import from the folder of the app package
+    sys.path[0] = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from app.cli import new as cli_new
 
 if sys.platform == "win32":
     import msvcrt
@@ -45,7 +48,7 @@ def locked(path):
 def load():
     """[{"id", "text", "done", "star"}], in the user's order. "star" marks priority; it may be missing."""
     try:
-        with retrying(lambda: open(os.path.join(cockpit_new.STATE, "todos.json"))) as f:
+        with retrying(lambda: open(os.path.join(cli_new.STATE, "todos.json"))) as f:
             return json.load(f)
     except FileNotFoundError:
         return []
@@ -54,8 +57,8 @@ def load():
 @contextlib.contextmanager
 def changing():
     """The list, to modify in place. Locked, so that two writers do not lose each other's changes."""
-    os.makedirs(cockpit_new.STATE, exist_ok=True)
-    path = os.path.join(cockpit_new.STATE, "todos.json")
+    os.makedirs(cli_new.STATE, exist_ok=True)
+    path = os.path.join(cli_new.STATE, "todos.json")
     with locked(path + ".lock"):
         todos = load()
         yield todos

@@ -9,7 +9,7 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
-from console import Console
+from app.terminal.console import Console
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_FONT = "Consolas" if sys.platform == "win32" else "monospace"

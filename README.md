@@ -59,7 +59,19 @@ The diff tool is for double-clicking a file in the git pane. It is a command tha
 
 - `~/.config/claude_cockpit/repos.md`: notes on which repository covers what, read by Claude when you ask it
   to start a task. A branch naming rule can go there too.
-- `instructions.md` is appended to every session's system prompt; edit it to fit your workflow.
+- `app/instructions.md` is appended to every session's system prompt; edit it to fit your workflow.
+
+## Layout
+
+| Path | Content |
+|---|---|
+| `app/window.py` | the main window |
+| `app/sessions.py` | what a session runs: command lines, checkout, status |
+| `app/widgets/` | to-do list, new-session form, dialogs, icons |
+| `app/git/` | the git pane |
+| `app/terminal/` | the terminal widget |
+| `app/cli/` | the scripts a Claude session runs |
+| `tests/` | tests |
 
 ## Tests
 
@@ -73,4 +85,4 @@ $env:QT_QPA_PLATFORM="offscreen"; .venv\Scripts\python -m pytest -q    # Windows
 
 ## Credits
 
-The git pane (`git_ops.py`, `git_pane.py`) comes from git_ui, MIT license, see [gitui.LICENSE](gitui.LICENSE).
+The git pane (`app/git`) comes from git_ui, MIT license, see [app/git/LICENSE](app/git/LICENSE).
