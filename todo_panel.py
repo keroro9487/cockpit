@@ -1,0 +1,177 @@
+"""The to-do list of the left column."""
+from PySide6.QtCore import QEvent, QSize, Qt
+from PySide6.QtGui import QColor, QKeySequence, QShortcut
+from PySide6.QtWidgets import (QAbstractItemView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QStyle,
+                               QStyledItemDelegate, QStyleOptionViewItem, QVBoxLayout, QWidget)
+
+import cockpit_todo
+from icons import star_icon
+
+
+STAR_ROLE = Qt.UserRole + 1  # Qt.UserRole holds the task id
+STAR_BACKGROUND = "#fff1a8"
+
+
+class TodoDelegate(QStyledItemDelegate):
+    """Draws the clickable star of each task, and the separator above the finished ones."""
+
+    def __init__(self, panel):
+        super().__init__(panel)
+        self.panel = panel
+        self.icons = {filled: star_icon(filled) for filled in (False, True)}
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        if index.data(Qt.UserRole) is not None:
+            option.features |= QStyleOptionViewItem.HasDecoration
+            option.icon = self.icons[bool(index.data(STAR_ROLE))]
+            option.decorationSize = QSize(16, 16)
+
+    def paint(self, painter, option, index):
+        if index.data(Qt.UserRole) is not None:
+            return super().paint(painter, option, index)
+        painter.save()
+        painter.setPen(QColor("#999999"))
+        text = painter.boundingRect(option.rect, Qt.AlignCenter, "Done")
+        painter.drawText(option.rect, Qt.AlignCenter, "Done")
+        y = option.rect.center().y()
+        painter.drawLine(option.rect.left() + 4, y, text.left() - 6, y)
+        painter.drawLine(text.right() + 6, y, option.rect.right() - 4, y)
+        painter.restore()
+
+    def star_rect(self, option, index):
+        option = QStyleOptionViewItem(option)
+        self.initStyleOption(option, index)
+        return option.widget.style().subElementRect(QStyle.SE_ItemViewItemDecoration, option, option.widget)
+
+    def editorEvent(self, event, model, option, index):
+        mouse = (QEvent.MouseButtonPress, QEvent.MouseButtonRelease, QEvent.MouseButtonDblClick)
+        if (event.type() in mouse and event.button() == Qt.LeftButton and index.data(Qt.UserRole) is not None
+                and self.star_rect(option, index).contains(event.position().toPoint())):
+            if event.type() == QEvent.MouseButtonRelease:
+                self.panel.toggle_star(self.panel.list.itemFromIndex(index))
+            return True  # a double click on the star must not start editing
+        return super().editorEvent(event, model, option, index)
+
+
+class TodoList(QListWidget):
+    """A list whose tasks can be dragged to another place."""
+
+    def __init__(self):
+        super().__init__(wordWrap=True)
+        self.setDragDropMode(QAbstractItemView.InternalMove)
+
+    def dropEvent(self, event):
+        pos = event.position().toPoint()
+        target = self.itemAt(pos)
+        row = self.count() if target is None else self.row(target) + (pos.y() > self.visualItemRect(target).center().y())
+        self.drop_at(self.currentItem(), row)
+        event.setDropAction(Qt.IgnoreAction)  # the file has the new order; Qt must not move or remove rows
+        event.accept()
+
+    def drop_at(self, item, row):
+        """Move item's task in front of the task shown at row or, below the separator, the next one."""
+        if item and item.data(Qt.UserRole) is not None:
+            after = (self.item(i).data(Qt.UserRole) for i in range(row, self.count()))
+            cockpit_todo.move(item.data(Qt.UserRole), next((n for n in after if n is not None), None))
+            self.parent().load()
+
+
+class TodoPanel(QWidget):
+    """The shared to-do list: tick to finish, double-click to change, drag to reorder, click the star (or S), Del to delete."""
+
+    def __init__(self):
+        super().__init__()
+        self.entry = QLineEdit(placeholderText="Add a task")
+        self.entry.returnPressed.connect(self.add)
+        self.list = TodoList()
+        self.list.setItemDelegate(TodoDelegate(self))
+        self.list.itemChanged.connect(self.on_changed)
+        self.list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.list.customContextMenuRequested.connect(self.menu)
+        QShortcut(QKeySequence.Delete, self.list, context=Qt.WidgetShortcut,
+                  activated=lambda: self.delete(self.list.currentItem()))
+        QShortcut(QKeySequence("S"), self.list, context=Qt.WidgetShortcut,
+                  activated=lambda: self.toggle_star(self.list.currentItem()))
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(QLabel("To do"))
+        lay.addWidget(self.entry)
+        lay.addWidget(self.list)
+        self.load()
+
+    def load(self):
+        """Show the file's tasks. Rows are reused, so this is safe inside the list's own signals."""
+        if self.list.state() == QAbstractItemView.EditingState:  # would throw away what is being typed
+            return
+        todos = cockpit_todo.load()
+        current = self.list.currentItem() and self.list.currentItem().data(Qt.UserRole)
+        done = [t for t in todos if t["done"]]
+        rows = [t for t in todos if not t["done"]] + ([None] + done if done else [])  # None: the separator
+        self.list.blockSignals(True)
+        while self.list.count() > len(rows):
+            self.list.takeItem(self.list.count() - 1)
+        for row, todo in enumerate(rows):
+            item = self.list.item(row) or QListWidgetItem(self.list)
+            if todo is None:
+                item.setFlags(Qt.NoItemFlags)
+                for role in (Qt.UserRole, STAR_ROLE, Qt.CheckStateRole, Qt.BackgroundRole, Qt.ForegroundRole):
+                    item.setData(role, None)
+                item.setText("")
+                continue
+            item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsEditable | Qt.ItemIsUserCheckable
+                          | Qt.ItemIsDragEnabled)
+            item.setData(Qt.UserRole, todo["id"])
+            item.setText(todo["text"])
+            item.setCheckState(Qt.Checked if todo["done"] else Qt.Unchecked)
+            font = item.font()
+            font.setStrikeOut(todo["done"])
+            item.setFont(font)
+            star = todo.get("star", False)
+            lit = star and not todo["done"]
+            item.setData(STAR_ROLE, star)
+            item.setData(Qt.BackgroundRole, QColor(STAR_BACKGROUND) if lit else None)
+            # black on the light background, whatever the theme's text color is
+            item.setData(Qt.ForegroundRole, QColor("#999999") if todo["done"] else QColor("black") if lit else None)
+            if todo["id"] == current:
+                self.list.setCurrentItem(item)
+        self.list.blockSignals(False)
+
+    def add(self):
+        cockpit_todo.add(self.entry.text())
+        self.entry.clear()
+        self.load()
+        last = sum(not t["done"] for t in cockpit_todo.load()) - 1  # the new task ends the open ones
+        if last >= 0:
+            self.list.scrollToItem(self.list.item(last))
+
+    def on_changed(self, item):
+        fields = {"done": item.checkState() == Qt.Checked}
+        text = " ".join(item.text().split())
+        if text:  # an emptied task keeps its old text
+            fields["text"] = text
+        cockpit_todo.update(item.data(Qt.UserRole), **fields)
+        self.load()
+
+    def toggle_star(self, item):
+        if item and item.data(Qt.UserRole) is not None:
+            cockpit_todo.update(item.data(Qt.UserRole), star=not item.data(STAR_ROLE))
+            self.load()
+
+    def delete(self, item):
+        if item and item.data(Qt.UserRole) is not None:
+            cockpit_todo.remove(item.data(Qt.UserRole))
+            self.load()
+
+    def menu(self, pos):
+        item = self.list.itemAt(pos)
+        number = item and item.data(Qt.UserRole)  # load() may reuse the row while the menu is open
+        menu = QMenu(self)
+        if number is not None:
+            star = not item.data(STAR_ROLE)
+            menu.addAction("Star" if star else "Unstar").triggered.connect(
+                lambda: (cockpit_todo.update(number, star=star), self.load()))
+            menu.addAction("Delete").triggered.connect(lambda: (cockpit_todo.remove(number), self.load()))
+        menu.addAction("Delete all done").triggered.connect(
+            lambda: (cockpit_todo.remove(*[t["id"] for t in cockpit_todo.load() if t["done"]]), self.load()))
+        menu.exec(self.list.viewport().mapToGlobal(pos))

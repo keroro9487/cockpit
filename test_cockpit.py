@@ -6,12 +6,14 @@ import pytest
 from PySide6.QtCore import QSettings
 from PySide6.QtGui import QAction
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QDialogButtonBox, QStyleOptionViewItem
 
 import cockpit
 import cockpit_new
 import cockpit_todo
 import git_pane
+import sessions
+import todo_panel
 
 
 @pytest.fixture(autouse=True)
@@ -75,7 +77,7 @@ def test_resume_only_a_conversation_that_exists(monkeypatch, tmp_path):
     (tmp_path / ".claude/projects/p/x.jsonl").write_text("")
     argv = cockpit.claude_argv("x", "n", "hi")
     assert argv[:6] == ["claude", "--resume", "x", "--name", "n", "--append-system-prompt"]
-    assert f"{cockpit.script_command('cockpit_new.py')} --list" in argv[6] and "{" not in argv[6]
+    assert f"{sessions.script_command('cockpit_new.py')} --list" in argv[6] and "{" not in argv[6]
     assert argv[7:] == ["--", "hi"]
 
 
@@ -105,7 +107,7 @@ def test_an_existing_session_is_offered_instead_of_a_new_one(app, monkeypatch, t
     assert window.new_button.text() == "New Session"
 
     dialog = cockpit.SuggestionDialog(window, [repo], window.sessions, repo, "", "fix it")
-    ok = dialog.buttons.button(cockpit.QDialogButtonBox.Ok)
+    ok = dialog.buttons.button(QDialogButtonBox.Ok)
     assert ok.text() == "Go to Session" and "Not sent: fix it" in dialog.message.text()
     dialog.form.branch.setCurrentText("other")
     assert ok.text() == "OK" and dialog.message.text() == "First message: fix it"
@@ -310,7 +312,7 @@ def test_todo_list_is_shared_by_app_and_claude(app, capsys):
     assert panel.list.item(2).font().strikeOut()
 
     panel.toggle_star(panel.list.item(0))
-    assert panel.list.item(0).data(cockpit.Qt.BackgroundRole) == cockpit.QColor(cockpit.STAR_BACKGROUND)
+    assert panel.list.item(0).data(cockpit.Qt.BackgroundRole) == cockpit.QColor(todo_panel.STAR_BACKGROUND)
     assert panel.list.item(0).text() == "review the PR"  # the star is only drawn
     capsys.readouterr()
     cockpit_todo.main(["list"])
@@ -345,10 +347,10 @@ def test_todo_drag_and_star_click(app):
     panel.resize(300, 300)
     panel.show()
     delegate, index = panel.list.itemDelegate(), panel.list.indexFromItem(panel.list.item(1))
-    option = cockpit.QStyleOptionViewItem()
+    option = QStyleOptionViewItem()
     option.initFrom(panel.list)
     option.widget, option.rect = panel.list, panel.list.visualItemRect(panel.list.item(1))
-    option.features |= cockpit.QStyleOptionViewItem.HasCheckIndicator
+    option.features |= QStyleOptionViewItem.HasCheckIndicator
     pos = delegate.star_rect(option, index).center()
     for starred in (True, False):
         QTest.mouseClick(panel.list.viewport(), cockpit.Qt.LeftButton, pos=pos)

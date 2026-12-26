@@ -1,0 +1,103 @@
+"""What a session runs: its command lines, its checkout, and how its state is worded."""
+import glob
+import os
+import shutil
+import sys
+import zlib
+
+from PySide6.QtCore import QStandardPaths
+
+import cockpit_new
+from git_ops import git, worktrees
+
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+# where the side chat runs, unless the settings say otherwise: in the platform's folder for application data
+ASK_DIR = os.path.normpath(os.path.join(QStandardPaths.writableLocation(QStandardPaths.GenericDataLocation),
+                                        "claude_cockpit", "ask"))
+COMMIT_PROMPT = ("Commit the current work: stage only the files that belong to it (no unrelated, generated, "
+                 "temporary or secret files), write a commit message that follows this repository's conventions, and "
+                 "commit. Do not push. Then list what you committed and what you left out.")
+COMMIT_MODELS = ["haiku", "sonnet", "opus"]  # besides the chat itself
+COMMIT_TOOLS = ",".join(f"Bash(git {c}:*)" for c in ("status", "diff", "log", "add", "commit"))  # nobody to ask
+COLORS = ["#2471a3", "#229954", "#d68910", "#7d3c98", "#17a589", "#c0392b", "#ba4a00", "#2e4053"]
+
+
+def status_label(entry):
+    """(text, color) for the `claude agents --json` entry of one of our Claude processes."""
+    status = entry.get("status")
+    if status == "waiting":
+        return f"needs you: {entry.get('waitingFor', 'input')}", "#c0392b"
+    if status == "busy":
+        return "working", "#2471a3"
+    if status == "idle":
+        return "idle", "#229954"
+    return "starting", "#666666"
+
+
+def age_label(seconds):
+    """" · 4m" for how long a session has been in its state, nothing in the first minute."""
+    minutes = int(seconds // 60)
+    if not minutes:
+        return ""
+    return f" · {minutes}m" if minutes < 60 else f" · {minutes // 60}h {minutes % 60}m"
+
+
+def script_command(script):
+    """How a Claude runs one of our scripts."""
+    path = os.path.join(HERE, script)
+    if sys.platform != "win32":
+        return path
+    python = sys.executable.replace("pythonw.exe", "python.exe")
+    return " ".join(f'"{p}"'.replace("\\", "/") for p in (python, path))  # "/" works in Bash and PowerShell
+
+
+def shell_argv():
+    """The shell of a Terminal tab."""
+    if sys.platform == "win32":
+        return [shutil.which("pwsh") or "powershell.exe"]
+    return [os.environ.get("SHELL", "/bin/bash")]
+
+
+def worktree_command(folder, repo, branch):
+    """(argv, path) that creates a worktree for branch under folder."""
+    path = os.path.join(folder, os.path.basename(repo), branch)
+    exists = git(repo, "for-each-ref", f"refs/heads/{branch}", f"refs/remotes/*/{branch}")
+    return ["git", "worktree", "add", *([path, branch] if exists else ["-b", branch, path])], path
+
+
+def has_transcript(session_id):
+    return bool(glob.glob(os.path.expanduser(f"~/.claude/projects/*/{session_id}.jsonl")))
+
+
+def claude_argv(session_id, name, prompt="", worktree_dir=""):
+    """Resume the conversation if it has a transcript, else start one under that id."""
+    how = "--resume" if has_transcript(session_id) else "--session-id"
+    with open(os.path.join(HERE, "instructions.md"), encoding="utf-8") as f:
+        instructions = f.read().replace("{script}", script_command("cockpit_new.py"))
+    instructions = instructions.replace("{todo}", script_command("cockpit_todo.py"))
+    instructions = instructions.replace("{notes}", cockpit_new.NOTES)
+    worktrees_in = worktree_dir.replace("\\", "/") or "a folder the app asks the user for"
+    instructions = instructions.replace("{worktrees}", worktrees_in)
+    return ["claude", how, session_id, "--name", name, "--append-system-prompt", instructions,
+            *(["--", prompt] if prompt else [])]
+
+
+def session_color(cwd):
+    return COLORS[zlib.crc32(cwd.encode()) % len(COLORS)]
+
+
+def checkout_of(cwd):
+    """Root of the git checkout cwd is in, or None."""
+    return (git(cwd, "rev-parse", "--show-toplevel").strip() or None) if os.path.isdir(cwd) else None
+
+
+def branch_of(repo):
+    """Checked-out branch, also in a repository without commits."""
+    return git(repo, "symbolic-ref", "--short", "HEAD").strip() or "HEAD"
+
+
+def checkout_for(repo, branch):
+    """Where a session on that branch runs: the repository folder without one, None if it has no worktree yet."""
+    path = next((p for p, label in worktrees(repo) if label == branch), None) if branch else repo
+    return path and os.path.realpath(path)
