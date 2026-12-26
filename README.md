@@ -7,7 +7,7 @@ Right: a git pane for its worktree, and a side chat.
 ## Requirements
 
 - Windows 10 1809 or newer, or Linux (macOS is untested)
-- Python 3.11 or newer
+- Python 3.10 or newer
 - Node.js and npm
 - Git (on Windows: [Git for Windows](https://git-scm.com/download/win))
 - [Claude Code](https://code.claude.com), installed and logged in, with `claude` on `PATH`.
@@ -20,8 +20,8 @@ Windows:
 ```bat
 git clone https://github.com/keroro9487/cockpit.git
 cd cockpit
-setup.bat
-run.bat
+.\setup.bat
+.\run.bat
 ```
 
 Linux:
