@@ -22,7 +22,7 @@ def known_repos():
     except (OSError, ValueError):
         saved = []
     cloned = [os.path.dirname(git) for git in glob.glob(os.path.join(WORK, "*", ".git")) if os.path.isdir(git)]
-    return sorted({*saved, *cloned}, key=os.path.basename)
+    return sorted({os.path.normpath(r) for r in (*saved, *cloned)}, key=os.path.basename)
 
 
 def git_ok(*args):
@@ -39,7 +39,7 @@ def main(argv=None):
     if args.list:
         print("\n".join(known_repos()))
         if os.path.isfile(NOTES):
-            with open(NOTES) as f:
+            with open(NOTES, encoding="utf-8", errors="replace") as f:
                 print(f"\nNotes ({NOTES}):\n{f.read()}")
         return
     if not args.repo:
@@ -60,4 +60,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
     main()

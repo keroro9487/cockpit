@@ -3,27 +3,26 @@ import glob
 import json
 import math
 import os
+import shutil
 import signal
 import sys
 import time
 import uuid
 import zlib
 
-sys.path.insert(0, os.path.expanduser("~/tools/git_ui"))
-
-from PySide6.QtCore import QEvent, QPointF, QProcess, QSettings, QSize, Qt, QTimer  # noqa: E402
-from PySide6.QtGui import (QAction, QColor, QFont, QFontInfo, QIcon, QKeySequence, QPainter, QPen, QPixmap,  # noqa: E402
+from PySide6.QtCore import QEvent, QPointF, QProcess, QSettings, QSize, Qt, QTimer
+from PySide6.QtGui import (QAction, QColor, QFont, QFontInfo, QIcon, QKeySequence, QPainter, QPen, QPixmap,
                            QPolygonF, QShortcut)
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDialog, QDialogButtonBox, QFileDialog,  # noqa: E402
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
                                QFontComboBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                                QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter, QStackedWidget, QStyle,
                                QSpinBox, QStyledItemDelegate, QStyleOptionViewItem, QTabBar, QTabWidget, QToolBar,
                                QVBoxLayout, QWidget)
 
-import cockpit_new  # noqa: E402
-import cockpit_todo  # noqa: E402
-import gitui  # noqa: E402
-from terminal import Terminal  # noqa: E402
+import cockpit_new
+import cockpit_todo
+import gitui
+from terminal import DEFAULT_FONT, Terminal
 
 POLL_MS = 2000
 STAR_ROLE = Qt.UserRole + 1  # Qt.UserRole holds the task id
@@ -59,13 +58,39 @@ def age_label(seconds):
     return f" · {minutes}m" if minutes < 60 else f" · {minutes // 60}h {minutes % 60}m"
 
 
+def script_command(script):
+    """How a Claude runs one of our scripts."""
+    path = os.path.join(HERE, script)
+    if sys.platform != "win32":
+        return path
+    python = sys.executable.replace("pythonw.exe", "python.exe")
+    return " ".join(f'"{p}"'.replace("\\", "/") for p in (python, path))  # "/" works in Bash and PowerShell
+
+
+def shell_argv():
+    """The shell of a Terminal tab."""
+    if sys.platform == "win32":
+        return [shutil.which("pwsh") or "powershell.exe"]
+    return [os.environ.get("SHELL", "/bin/bash")]
+
+
+def worktree_command(repo, branch):
+    """(argv, path) that creates a worktree for branch. path is None if argv prints it as its last line."""
+    if os.path.isfile(WT_SCRIPT):  # your own worktree script goes first
+        python = [sys.executable] if sys.platform == "win32" else []
+        return [*python, WT_SCRIPT, "wt", branch], None
+    path = os.path.join(cockpit_new.WORK, "wt", os.path.basename(repo), branch)
+    exists = gitui.git(repo, "for-each-ref", f"refs/heads/{branch}", f"refs/remotes/*/{branch}")
+    return ["git", "worktree", "add", *([path, branch] if exists else ["-b", branch, path])], path
+
+
 def claude_argv(session_id, name, prompt=""):
     """Resume the conversation if it has a transcript, else start one under that id."""
     transcript = os.path.expanduser(f"~/.claude/projects/*/{session_id}.jsonl")
     how = "--resume" if glob.glob(transcript) else "--session-id"
-    with open(os.path.join(HERE, "instructions.md")) as f:
-        instructions = f.read().replace("{script}", os.path.join(HERE, "cockpit_new.py"))
-    instructions = instructions.replace("{todo}", os.path.join(HERE, "cockpit_todo.py"))
+    with open(os.path.join(HERE, "instructions.md"), encoding="utf-8") as f:
+        instructions = f.read().replace("{script}", script_command("cockpit_new.py"))
+    instructions = instructions.replace("{todo}", script_command("cockpit_todo.py"))
     instructions = instructions.replace("{notes}", cockpit_new.NOTES)
     return ["claude", how, session_id, "--name", name, "--append-system-prompt", instructions,
             *(["--", prompt] if prompt else [])]
@@ -409,6 +434,7 @@ class NewSessionDialog(QDialog):
         folder = QFileDialog.getExistingDirectory(self, "Repository", os.path.expanduser("~/work"))
         repo = folder and gitui.main_checkout(folder)
         if repo:
+            repo = os.path.normpath(repo)
             if self.repo.findText(repo) < 0:
                 self.repo.addItem(repo)
             self.repo.setCurrentText(repo)
@@ -470,7 +496,7 @@ class Cockpit(QMainWindow):
         self.ask = None  # Terminal of the side chat, the same for every session
         self.ask_id = self.settings.value("ask", "") or str(uuid.uuid4())
         self.asking = False  # a suggested session is on screen
-        Terminal.font_choice = (self.settings.value("font_family", "monospace"),
+        Terminal.font_choice = (self.settings.value("font_family", DEFAULT_FONT),
                                 int(self.settings.value("font_size", 16)))
         for stale in glob.glob(os.path.join(cockpit_new.REQUESTS, "*.json")):  # sent while the app was closed
             os.remove(stale)
@@ -813,7 +839,7 @@ class Cockpit(QMainWindow):
         path = self.current
         tabs = self.tabs_of(path)
         cwd = (self.live(path) or {}).get("cwd", path)  # where the git pane looks
-        shell = Terminal(cwd, [os.environ.get("SHELL", "/bin/bash")])
+        shell = Terminal(cwd, shell_argv())
         self.wire_keys(shell)
         shell.pty.ended.connect(lambda: self.close_shell(tabs, shell))
         tabs.setCurrentIndex(tabs.addTab(shell, "Terminal"))
@@ -871,7 +897,8 @@ class Cockpit(QMainWindow):
 
     def repos(self):
         saved = self.settings.value("repos", [], list) + QSettings("git_ui", "gitui").value("repos", [], list)
-        return sorted({m for r in saved if os.path.isdir(r) and (m := gitui.main_checkout(r))}, key=os.path.basename)
+        found = {os.path.normpath(m) for r in saved if os.path.isdir(r) and (m := gitui.main_checkout(r))}
+        return sorted(found, key=os.path.basename)
 
     def save_repos(self):
         """For `cockpit_new.py --list`."""
@@ -912,14 +939,16 @@ class Cockpit(QMainWindow):
             self.start_claude(repo, branch, path, prompt)
             return
 
+        argv, expected = worktree_command(repo, branch)
+
         def created(code, out):
-            path = out.splitlines()[-1] if out else ""  # the script prints the worktree path last
+            path = expected or (out.splitlines()[-1] if out else "")
             if not code and os.path.isdir(path):
                 self.start_claude(repo, branch, path, prompt)
             else:
                 QMessageBox.warning(self, "New Session", f"Could not create the worktree:\n{out}")
 
-        self.run("Creating worktree", repo, [WT_SCRIPT, "wt", branch], created)
+        self.run("Creating worktree", repo, argv, created)
 
     def start_claude(self, repo, branch, path, prompt):
         path = os.path.realpath(path)
@@ -927,7 +956,10 @@ class Cockpit(QMainWindow):
             self.statusBar().showMessage("That worktree already has a session")
             self.select(path)
             return
-        if any(e.get("cwd") and os.path.realpath(e["cwd"]) == path for e in self.others if e.get("pid")):
+        def same(other):  # Windows paths differ in case and slashes
+            return os.path.normcase(os.path.realpath(other)) == os.path.normcase(path)
+
+        if any(e.get("cwd") and same(e["cwd"]) for e in self.others if e.get("pid")):
             QMessageBox.warning(self, "New Session", f"Claude already runs outside this app in\n{path}")
             return
         self.sessions[path] = {"id": str(uuid.uuid4()), "name": f"{os.path.basename(repo)}:{branch or branch_of(repo)}"}

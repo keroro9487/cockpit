@@ -2,6 +2,7 @@ import subprocess
 from types import SimpleNamespace
 
 import pytest
+from PySide6.QtCore import QSettings
 from PySide6.QtGui import QAction
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -9,11 +10,19 @@ from PySide6.QtWidgets import QApplication
 import cockpit
 import cockpit_new
 import cockpit_todo
+import gitui
 
 
 @pytest.fixture(autouse=True)
 def state(monkeypatch, tmp_path):
-    """Keep the tests away from the real requests and repository list."""
+    """Keep the tests away from the real settings, requests and repository list."""
+
+    class Ini(QSettings):  # QSettings.setPath() cannot move the Windows registry
+        def __init__(self, organization, application):
+            super().__init__(str(tmp_path / f"{organization}.{application}.ini"), QSettings.IniFormat)
+
+    monkeypatch.setattr(cockpit, "QSettings", Ini)
+    monkeypatch.setattr(gitui, "QSettings", Ini)
     monkeypatch.setattr(cockpit_new, "STATE", str(tmp_path / "state"))
     monkeypatch.setattr(cockpit_new, "REQUESTS", str(tmp_path / "state/requests"))
     monkeypatch.setattr(cockpit_new, "NOTES", str(tmp_path / "repos.md"))
@@ -47,7 +56,6 @@ def test_git_panel_follows_repo_and_takes_no_shortcuts(app, tmp_path):
 
 
 def test_sessions_are_kept_and_nothing_runs_until_picked(app, monkeypatch, tmp_path):
-    cockpit.QSettings.setPath(cockpit.QSettings.NativeFormat, cockpit.QSettings.UserScope, str(tmp_path))
     monkeypatch.setattr(cockpit.Cockpit, "poll", lambda self: None)
     first = cockpit.Cockpit()
     first.sessions = {"/tmp/b": {"id": "2", "name": "B"}, "/tmp/a": {"id": "1", "name": "A"}}
@@ -62,19 +70,19 @@ def test_sessions_are_kept_and_nothing_runs_until_picked(app, monkeypatch, tmp_p
 
 def test_resume_only_a_conversation_that_exists(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # what Windows reads
     assert cockpit.claude_argv("x", "n")[1] == "--session-id"
     (tmp_path / ".claude/projects/p").mkdir(parents=True)
     (tmp_path / ".claude/projects/p/x.jsonl").write_text("")
     argv = cockpit.claude_argv("x", "n", "hi")
     assert argv[:6] == ["claude", "--resume", "x", "--name", "n", "--append-system-prompt"]
-    assert "cockpit_new.py --list" in argv[6] and "{" not in argv[6]
+    assert f"{cockpit.script_command('cockpit_new.py')} --list" in argv[6] and "{" not in argv[6]
     assert argv[7:] == ["--", "hi"]
 
 
 def test_repo_without_commits_runs_in_its_own_folder(app, monkeypatch, tmp_path):
     repo = str(tmp_path / "fresh")
     subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
-    cockpit.QSettings.setPath(cockpit.QSettings.NativeFormat, cockpit.QSettings.UserScope, str(tmp_path))
     monkeypatch.setattr(cockpit.Cockpit, "poll", lambda self: None)
     monkeypatch.setattr(cockpit.Cockpit, "select", lambda self, path, prompt="": None)
 
@@ -97,7 +105,6 @@ def test_age_label(seconds, text):
 @pytest.fixture
 def two(app, monkeypatch, tmp_path):
     """A window with two sessions whose Claude status the test sets."""
-    cockpit.QSettings.setPath(cockpit.QSettings.NativeFormat, cockpit.QSettings.UserScope, str(tmp_path))
     monkeypatch.setattr(cockpit.Cockpit, "poll", lambda self: None)
     status = {"/tmp/a": "busy", "/tmp/b": "busy"}
     monkeypatch.setattr(cockpit.Cockpit, "live", lambda self, path: {"status": status.get(path)})
@@ -202,7 +209,6 @@ def test_filter_hides_sessions_and_keys_skip_them(two):
 def test_suggested_session_is_shown_once_and_starts_on_ok(app, monkeypatch, tmp_path, capsys):
     repo = str(tmp_path / "work/fresh")
     subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
-    cockpit.QSettings.setPath(cockpit.QSettings.NativeFormat, cockpit.QSettings.UserScope, str(tmp_path))
     monkeypatch.setattr(cockpit.Cockpit, "poll", lambda self: None)
     started, shown = [], []
     monkeypatch.setattr(cockpit.Cockpit, "select", lambda self, path, prompt="": started.append((path, prompt)))
@@ -241,7 +247,6 @@ def test_close_asks_while_claude_is_not_finished(two, monkeypatch, answer, close
 
 
 def test_side_chat_starts_on_click_and_is_resumed(app, monkeypatch, tmp_path):
-    cockpit.QSettings.setPath(cockpit.QSettings.NativeFormat, cockpit.QSettings.UserScope, str(tmp_path))
     monkeypatch.setattr(cockpit.Cockpit, "poll", lambda self: None)
     monkeypatch.setattr(cockpit, "ASK_DIR", str(tmp_path / "ask"))
     started = []
@@ -333,7 +338,6 @@ def test_todo_drag_and_star_click(app):
 
 
 def test_font_setting_is_kept_on_ok_and_restored_on_cancel(app, monkeypatch, tmp_path):
-    cockpit.QSettings.setPath(cockpit.QSettings.NativeFormat, cockpit.QSettings.UserScope, str(tmp_path))
     monkeypatch.setattr(cockpit.Cockpit, "poll", lambda self: None)
     monkeypatch.setattr(cockpit.Terminal, "font_choice", cockpit.Terminal.font_choice)
     window = cockpit.Cockpit()

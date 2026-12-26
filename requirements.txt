@@ -1,2 +1,3 @@
 PySide6
+pywinpty; sys_platform == "win32"
 pytest

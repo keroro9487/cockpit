@@ -2,18 +2,50 @@
 """The to-do list shown in Claude Cockpit. The app and the Claude sessions both change it through here."""
 import argparse
 import contextlib
-import fcntl
 import json
 import os
 import sys
+import time
 
 import cockpit_new
+
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import fcntl
+
+
+def retrying(action):
+    """Windows refuses to open or replace a file for the moment another process is doing the same."""
+    for _ in range(50):
+        try:
+            return action()
+        except PermissionError:
+            time.sleep(0.02)
+    return action()
+
+
+@contextlib.contextmanager
+def locked(path):
+    """Hold the lock file at path."""
+    with open(path, "a") as lock:
+        if sys.platform != "win32":
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield  # closing the file unlocks it
+            return
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        try:
+            yield
+        finally:
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def load():
     """[{"id", "text", "done", "star"}], in the user's order. "star" marks priority; it may be missing."""
     try:
-        with open(os.path.join(cockpit_new.STATE, "todos.json")) as f:
+        with retrying(lambda: open(os.path.join(cockpit_new.STATE, "todos.json"))) as f:
             return json.load(f)
     except FileNotFoundError:
         return []
@@ -24,13 +56,12 @@ def changing():
     """The list, to modify in place. Locked, so that two writers do not lose each other's changes."""
     os.makedirs(cockpit_new.STATE, exist_ok=True)
     path = os.path.join(cockpit_new.STATE, "todos.json")
-    with open(path + ".lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with locked(path + ".lock"):
         todos = load()
         yield todos
         with open(path + ".tmp", "w") as f:  # a reader must not see half a file
             json.dump(todos, f)
-        os.replace(path + ".tmp", path)
+        retrying(lambda: os.replace(path + ".tmp", path))
 
 
 def add(text):
@@ -92,4 +123,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")  # a Windows code page cannot print the star
     main()

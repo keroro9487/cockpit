@@ -1,50 +1,66 @@
 # Claude Cockpit
 
 One desktop window that runs several Claude Code sessions side by side, each in its own git worktree.
-Left: sessions and a shared to-do list. Center: the selected session's Claude. Right: git pane for its worktree.
+Left: sessions and a shared to-do list. Center: the selected session's Claude, plus shell tabs.
+Right: a git pane for its worktree, and a side chat.
 
 ## Requirements
 
-- Linux (uses `pty`, `fcntl` and `termios`; does not run on Windows or macOS as is)
-- Python 3.10+
-- Node.js and npm (for xterm.js)
-- Git
-- [Claude Code](https://code.claude.com) CLI on `PATH` as `claude`
-- The `gitui` module (the Git pane is built on it, see below)
+- Windows 10 1809 or newer, or Linux (macOS is untested)
+- Python 3.11 or newer
+- Node.js and npm
+- Git (on Windows: [Git for Windows](https://git-scm.com/download/win))
+- [Claude Code](https://code.claude.com), installed and logged in, with `claude` on `PATH`.
+  On Windows use the native installer (`claude.exe`).
 
-## Install
+## Install and run
+
+Windows:
+
+```bat
+git clone https://github.com/keroro9487/cockpit.git
+cd cockpit
+setup.bat
+run.bat
+```
+
+Linux:
 
 ```sh
 git clone https://github.com/keroro9487/cockpit.git
 cd cockpit
-
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-
-npm install
+./setup.sh
+./run.sh
 ```
 
-## Run
+## Using it
 
-```sh
-.venv/bin/python cockpit.py
-```
+- **New Session…**: pick a repository and a branch. With a branch, Claude runs in a worktree of its own,
+  by default `~/work/ad/wt/<project>/<branch>`. With the branch left empty, it runs in the repository folder.
+- **Terminal** opens a shell (PowerShell on Windows) in the session's worktree.
+- Closing the app stops Claude. Picking the session again resumes the conversation.
+- Alt+Up / Down switch sessions, Alt+Left / Right switch tabs, Alt+J jumps to the next session that needs you.
+- Ctrl+Shift+C / V copy and paste.
 
-`run.sh` runs the same thing with a venv at `~/tools/git_ui/.venv`; use it only if that is where your PySide6 lives.
+## Optional setup
+
+- `~/.config/claude_cockpit/repos.md`: notes on which repository covers what, read by Claude when you ask it
+  to start a task.
+- `~/script/will_git.py`: if present, it creates worktrees instead of `git worktree add`. It is run as
+  `will_git.py wt <branch>` in the repository and must print the worktree path last.
+- `instructions.md` is appended to every session's system prompt. It mentions Jira tickets; edit it to
+  fit your workflow.
 
 ## Tests
 
 ```sh
-QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q        # Linux
 ```
 
-## Known gaps
+```powershell
+$env:QT_QPA_PLATFORM="offscreen"; .venv\Scripts\python -m pytest -q    # Windows
+```
 
-- **`gitui` is not included.** `cockpit.py` imports it from `~/tools/git_ui` and `terminal.py` depends on
-  xterm.js from `npm install`. Until `gitui` is packaged or vendored, the app will not start outside the
-  author's machine.
-- **Personal paths are hard-coded:** `~/work/ad` (worktrees and new-session notes), `~/work/ask` (side chat),
-  `~/script/will_git.py` (worktree helper), `~/.config/claude_cockpit/repos.md`. They are not settings yet,
-  so change the constants in the source to match your setup.
-- `instructions.md` is appended to each Claude session's system prompt. It describes the author's workflow
-  (Jira keys, worktree layout); edit it to fit yours.
+## Credits
+
+`gitui.py` is bundled from git_ui, MIT license, see [gitui.LICENSE](gitui.LICENSE).

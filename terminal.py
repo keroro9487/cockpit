@@ -1,19 +1,18 @@
-"""A terminal widget: a command on a pty, drawn by xterm.js."""
+"""A terminal widget: a command on a pseudo terminal, drawn by xterm.js."""
 import base64
-import fcntl
 import json
 import os
-import pty
-import signal
-import struct
-import termios
+import sys
 
 from PySide6.QtCore import QObject, QSocketNotifier, QUrl, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
+from console import Console
+
 HERE = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_FONT = "Consolas" if sys.platform == "win32" else "monospace"
 # set when the app itself is started from a Claude Code session; the new Claude must not think it is a child
 PARENT_SESSION = ("CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT", "AI_AGENT", "CLAUDE_CODE_CHILD_SESSION",
                   "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_SESSION_ATTENDED",
@@ -37,44 +36,39 @@ class Pty(QObject):
 
     def __init__(self, cwd, argv, parent=None):
         super().__init__(parent)
-        self.cwd, self.argv, self.fd, self.pid = cwd, argv, None, None
+        self.cwd, self.argv, self.console, self.pid = cwd, argv, None, None
         self.exited = False
 
     @Slot(int, int)
     def start(self, rows, cols):
-        self.pid, self.fd = pty.fork()
-        if self.pid == 0:
-            try:
-                os.chdir(self.cwd)
-                os.execvpe(self.argv[0], self.argv, child_env())
-            finally:
-                os._exit(127)  # never run the parent's Qt code in the child
-        self.resize(rows, cols)
-        self.notifier = QSocketNotifier(self.fd, QSocketNotifier.Read, self)
+        try:
+            self.console = Console(self.cwd, self.argv, child_env(), rows, cols)
+        except OSError as e:  # on Windows a missing command fails here
+            self.exited = True
+            self.received.emit(base64.b64encode(f"Cannot start {self.argv[0]}: {e}".encode()).decode())
+            return
+        self.pid = self.console.pid
+        self.notifier = QSocketNotifier(self.console.fileno(), QSocketNotifier.Read, self)
         self.notifier.activated.connect(self.read)
 
     @Slot()  # a slot added later by connect() rebuilds the meta-object and QWebChannel loses the signal
     def read(self):
-        try:
-            data = os.read(self.fd, 65536)
-        except OSError:
-            data = b""
+        data = self.console.read() if self.pid else None
         if data:
             self.received.emit(base64.b64encode(data).decode())
-        else:
+        elif data is None:
             self.stop()
             self.ended.emit()
 
     @Slot(str)
     def input(self, text):
-        data = text.encode()
-        while data and self.pid:
-            data = data[os.write(self.fd, data):]
+        if self.pid:
+            self.console.write(text)
 
     @Slot(int, int)
     def resize(self, rows, cols):
         if self.pid:
-            fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+            self.console.resize(rows, cols)
 
     @Slot(str)
     def alt(self, key):
@@ -90,21 +84,16 @@ class Pty(QObject):
         return QGuiApplication.clipboard().text()
 
     def stop(self):
-        """Hang up and reap."""
+        """Stop the command."""
         if not self.pid:
             return
         self.notifier.setEnabled(False)
-        os.close(self.fd)  # the hangup
-        try:
-            os.kill(self.pid, signal.SIGHUP)
-            os.waitpid(self.pid, 0)
-        except (ProcessLookupError, ChildProcessError):
-            pass
+        self.console.stop()
         self.pid, self.exited = None, True
 
 
 class Terminal(QWebEngineView):
-    font_choice = ("monospace", 16)  # family, size in pixels; the same for all terminals
+    font_choice = (DEFAULT_FONT, 16)  # family, size in pixels; the same for all terminals
 
     def __init__(self, cwd, argv):
         super().__init__()
