@@ -63,4 +63,4 @@ $env:QT_QPA_PLATFORM="offscreen"; .venv\Scripts\python -m pytest -q    # Windows
 
 ## Credits
 
-`gitui.py` is bundled from git_ui, MIT license, see [gitui.LICENSE](gitui.LICENSE).
+The git pane (`git_ops.py`, `git_pane.py`) comes from git_ui, MIT license, see [gitui.LICENSE](gitui.LICENSE).

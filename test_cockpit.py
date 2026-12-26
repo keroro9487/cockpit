@@ -10,7 +10,6 @@ from PySide6.QtWidgets import QApplication
 import cockpit
 import cockpit_new
 import cockpit_todo
-import gitui
 
 
 @pytest.fixture(autouse=True)
@@ -22,7 +21,6 @@ def state(monkeypatch, tmp_path):
             super().__init__(str(tmp_path / f"{organization}.{application}.ini"), QSettings.IniFormat)
 
     monkeypatch.setattr(cockpit, "QSettings", Ini)
-    monkeypatch.setattr(gitui, "QSettings", Ini)
     monkeypatch.setattr(cockpit_new, "STATE", str(tmp_path / "state"))
     monkeypatch.setattr(cockpit_new, "REQUESTS", str(tmp_path / "state/requests"))
     monkeypatch.setattr(cockpit_new, "NOTES", str(tmp_path / "repos.md"))

@@ -21,7 +21,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDial
 
 import cockpit_new
 import cockpit_todo
-import gitui
+from git_ops import git, main_checkout, worktrees
+from git_pane import GitPanel
 from terminal import DEFAULT_FONT, Terminal
 
 POLL_MS = 2000
@@ -80,7 +81,7 @@ def worktree_command(repo, branch):
         python = [sys.executable] if sys.platform == "win32" else []
         return [*python, WT_SCRIPT, "wt", branch], None
     path = os.path.join(cockpit_new.WORK, "wt", os.path.basename(repo), branch)
-    exists = gitui.git(repo, "for-each-ref", f"refs/heads/{branch}", f"refs/remotes/*/{branch}")
+    exists = git(repo, "for-each-ref", f"refs/heads/{branch}", f"refs/remotes/*/{branch}")
     return ["git", "worktree", "add", *([path, branch] if exists else ["-b", branch, path])], path
 
 
@@ -102,12 +103,12 @@ def session_color(cwd):
 
 def checkout_of(cwd):
     """Root of the git checkout cwd is in, or None."""
-    return (gitui.git(cwd, "rev-parse", "--show-toplevel").strip() or None) if os.path.isdir(cwd) else None
+    return (git(cwd, "rev-parse", "--show-toplevel").strip() or None) if os.path.isdir(cwd) else None
 
 
 def branch_of(repo):
     """Checked-out branch, also in a repository without commits."""
-    return gitui.git(repo, "symbolic-ref", "--short", "HEAD").strip() or "HEAD"
+    return git(repo, "symbolic-ref", "--short", "HEAD").strip() or "HEAD"
 
 
 def dot(color):
@@ -120,59 +121,6 @@ def dot(color):
     painter.drawEllipse(1, 1, 10, 10)
     painter.end()
     return QIcon(pixmap)
-
-
-class GitPanel(gitui.MainWindow):
-    """gitui's window as a side pane: no repository list, one column, follows set_repo()."""
-
-    def __init__(self):
-        super().__init__()
-        self.setWindowFlags(Qt.Widget)
-        files_box = self.files.parentWidget()
-        column = QSplitter(Qt.Vertical)
-        for widget in (self.details, self.log, files_box, self.diff, self.stashes):
-            column.addWidget(widget)
-        column.setSizes([60, 260, 240, 390, 80])
-        self.setCentralWidget(column)  # deletes the repository list
-        self.menuBar().hide()
-        for action in self.findChildren(QAction):
-            action.setShortcut(QKeySequence())  # Ctrl+O, Ctrl+Enter, F5... belong to Claude's terminal
-            if action.iconText() == "Reload":  # poll() reloads by itself
-                for toolbar in self.findChildren(QToolBar):
-                    toolbar.removeAction(action)
-
-    # gitui's poll() does not notice other branches and tags
-    def load_log(self, *args, **kwargs):
-        self.shown_refs = gitui.git(self.repo, "for-each-ref")
-        super().load_log(*args, **kwargs)
-
-    def poll(self):
-        if self.repo and gitui.git(self.repo, "for-each-ref") != self.shown_refs:
-            self.load_log(keep_selection=True)
-        else:
-            super().poll()
-
-    # The repository list is gone and the sessions decide what is shown; gitui's own settings stay untouched.
-    def load_repos(self):
-        pass
-
-    def restore_repo(self):
-        pass
-
-    def set_repo(self, path):
-        if path == self.repo:
-            return
-        self.repo = path
-        if path:
-            self.load_log()
-        else:
-            for tree in (self.log, self.stashes, self.files):
-                tree.blockSignals(True)
-                tree.clear()
-                tree.blockSignals(False)
-            self.details.setPlainText("Not a git checkout")
-            self.diff.clear()
-        self.centralWidget().setEnabled(bool(path))
 
 
 def star_icon(filled):
@@ -432,7 +380,7 @@ class NewSessionDialog(QDialog):
 
     def browse(self):
         folder = QFileDialog.getExistingDirectory(self, "Repository", os.path.expanduser("~/work"))
-        repo = folder and gitui.main_checkout(folder)
+        repo = folder and main_checkout(folder)
         if repo:
             repo = os.path.normpath(repo)
             if self.repo.findText(repo) < 0:
@@ -442,7 +390,7 @@ class NewSessionDialog(QDialog):
     def load_branches(self, repo):
         self.branch.clear()
         if repo:
-            self.branch.addItems(gitui.git(repo, "for-each-ref", "--sort=-committerdate",
+            self.branch.addItems(git(repo, "for-each-ref", "--sort=-committerdate",
                                            "--format=%(refname:short)", "refs/heads").splitlines())
         self.branch.setCurrentText("")
 
@@ -867,7 +815,7 @@ class Cockpit(QMainWindow):
         repo = checkout_of(cwd)
         self.git.set_repo(repo)
         branch = branch_of(repo) if repo else "no git"
-        name = os.path.basename(gitui.main_checkout(repo) or repo) if repo else cwd
+        name = os.path.basename(main_checkout(repo) or repo) if repo else cwd
         self.header.setText(f"{name}  ⎇ {branch}   —   {self.sessions[path]['name']}")
         self.header.setStyleSheet(f"background: {session_color(path)}; color: white; padding: 6px; "
                                   "font-weight: bold;")
@@ -896,8 +844,8 @@ class Cockpit(QMainWindow):
     # ------------------------------------------------------------ new session
 
     def repos(self):
-        saved = self.settings.value("repos", [], list) + QSettings("git_ui", "gitui").value("repos", [], list)
-        found = {os.path.normpath(m) for r in saved if os.path.isdir(r) and (m := gitui.main_checkout(r))}
+        saved = self.settings.value("repos", [], list)
+        found = {os.path.normpath(m) for r in saved if os.path.isdir(r) and (m := main_checkout(r))}
         return sorted(found, key=os.path.basename)
 
     def save_repos(self):
@@ -934,7 +882,7 @@ class Cockpit(QMainWindow):
             return
         self.settings.setValue("repos", sorted({*self.settings.value("repos", [], list), repo}))
         self.save_repos()
-        path = next((p for p, label in gitui.worktrees(repo) if label == branch), None) if branch else repo
+        path = next((p for p, label in worktrees(repo) if label == branch), None) if branch else repo
         if path:
             self.start_claude(repo, branch, path, prompt)
             return

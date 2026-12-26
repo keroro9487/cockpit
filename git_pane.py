@@ -1,40 +1,35 @@
-#!/usr/bin/env python3
-"""Lightweight git history viewer: repos + worktrees, log, commit details, changed files, side-by-side diff."""
+"""The git pane.
+
+From git_ui, MIT license, see gitui.LICENSE."""
 import os
-import re
 import shutil
-import signal
-import subprocess
-import sys
 import tempfile
 
-from PySide6.QtCore import QProcess, QProcessEnvironment, QRect, QSettings, Qt, QTimer
-from PySide6.QtGui import (QAction, QBrush, QColor, QFont, QFontMetrics, QIcon, QKeySequence, QPainter, QPalette, QPen,
+from PySide6.QtCore import (QProcess, QProcessEnvironment, QRect, QTimer, Qt)
+from PySide6.QtGui import (QAction, QBrush, QColor, QFont, QFontMetrics, QIcon, QPainter, QPalette, QPen,
                            QTextBlockFormat, QTextCursor)
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout,
-                               QHeaderView, QInputDialog, QLabel,
-                               QLineEdit, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
-                               QSplitter, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTextBrowser, QToolButton, QTreeWidget,
-                               QTreeWidgetItem,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView, QInputDialog,
+                               QLabel, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSplitter,
+                               QStyle, QStyleOptionViewItem, QStyledItemDelegate, QTextBrowser, QTreeWidget,
+                               QTreeWidgetItem, QVBoxLayout, QWidget)
 
-LOG_LIMIT = 500
-POLL_MS = 2000
-DIFF_TOOL = "meld"
+from git_ops import (LOG_DATE, LOG_FORMAT, ai_input, change_marks, checkout_state, commit_message,
+                     default_remote_branch, diff_revs, difftool_command, discard, edit_check, git, graph_rows,
+                     in_progress, is_ancestor, parse_log, parse_name_status, parse_refs, push_args, rebase_targets,
+                     rebasing, reword, side_by_side, split_status, stage, stash_apply, stash_drop, stashes, unstage)
+
 AI_TOOL = "claude"
 # No tools, hooks or settings: the diff is untrusted input
 AI_ARGS = ["-p", "--model", "haiku", "--safe-mode", "--tools", "", "--no-session-persistence", "--system-prompt",
            "Write a git commit message for the staged diff on stdin: a subject line of at most 72 characters, then, "
            "only if the change needs explaining, a blank line and a short body wrapped at 72 characters. Follow the "
            "style of the recent commit subjects. Reply with the message only, without quotes or code fences."]
-AI_DIFF_LIMIT = 100_000  # characters
-EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+POLL_MS = 2000
+LOG_LIMIT = 500
 COLORS = {"del": "#ffd7d7", "add": "#d7f5d7", "pad": "#ececec", "gap": "#dde6f0"}
 MARK_COLORS = {"del": "#d9534f", "add": "#3fa34d", "chg": "#e0a030"}
 LANE_W = 14
 LANE_COLORS = ["#c0392b", "#2471a3", "#229954", "#d68910", "#7d3c98", "#17a589", "#ba4a00", "#2e4053"]
-LOG_FORMAT = "%H%x1f%P%x1f%an%x1f%ad%x1f%D%x1f%s%x1e"
-LOG_DATE = "--date=format:%Y-%m-%d %H:%M"
 GRAPH_ROLE = Qt.UserRole + 1
 REFS_ROLE = Qt.UserRole + 2
 REF_STYLES = {  # kind: background, border, text, bold
@@ -46,396 +41,6 @@ REF_STYLES = {  # kind: background, border, text, bold
 STATUS_COLORS = {"M": "#b9770e", "T": "#b9770e", "A": "#1e8449", "D": "#c0392b", "R": "#7d3c98", "C": "#7d3c98",
                  "??": "#808b96", "U": "#c0392b"}
 
-
-def git(repo, *args):
-    """Run git in repo and return stdout; '' on failure (git diff --no-index exits 1 on difference)."""
-    r = subprocess.run(["git", "-C", repo, *args], capture_output=True)
-    if r.returncode not in (0, 1):
-        return ""
-    return r.stdout.decode("utf-8", errors="replace")
-
-
-def git_run(repo, *args, stdin=None, env=None):
-    """Run git and return stdout; raise RuntimeError with git's message on failure."""
-    r = subprocess.run(["git", "-C", repo, *args], input=stdin, capture_output=True, env={**os.environ, **(env or {})})
-    if r.returncode:
-        raise RuntimeError((r.stderr or r.stdout).decode("utf-8", errors="replace").strip() or f"git {args[0]} failed")
-    return r.stdout.decode("utf-8", errors="replace")
-
-
-def is_ancestor(repo, commit, of):
-    return subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", commit, of],
-                          capture_output=True).returncode == 0
-
-
-# ---------------------------------------------------------------- data
-
-def main_checkout(path):
-    """Main checkout of the repo that path is in (path may be a worktree or a subfolder); None if not in one."""
-    first = git(path, "worktree", "list", "--porcelain").partition("\n")[0]
-    return first[len("worktree "):] if first.startswith("worktree ") else None
-
-
-def find_checkouts(folder, depth=3):
-    """Checkouts (repos or worktrees) at or under folder, at most depth levels down; never looks inside one."""
-    if os.path.exists(os.path.join(folder, ".git")):
-        return [folder]
-    if depth == 0:
-        return []
-    try:
-        entries = sorted(os.scandir(folder), key=lambda e: e.name)
-    except OSError:
-        return []
-    return [c for e in entries if e.is_dir(follow_symlinks=False) and not e.name.startswith(".")
-            for c in find_checkouts(e.path, depth - 1)]
-
-
-def repos_under(folder):
-    """The repo folder is in, or else every repo found under it (worktrees mapped to their main checkout)."""
-    repo = main_checkout(folder)
-    if repo:
-        return [repo]
-    return sorted({main_checkout(c) for c in find_checkouts(folder)} - {None})
-
-
-def worktrees(repo):
-    result, path, label = [], None, None
-    for line in git(repo, "worktree", "list", "--porcelain").splitlines() + [""]:
-        if line.startswith("worktree "):
-            path = line[len("worktree "):]
-            label = os.path.basename(path)
-        elif line.startswith("branch "):
-            label = line[len("branch "):].removeprefix("refs/heads/")
-        elif line == "detached":
-            label += " (detached)"
-        elif not line and path:
-            if os.path.isdir(path):
-                result.append((path, label))
-            path = None
-    return result
-
-
-def parse_log(text):
-    commits = []
-    for rec in text.split("\x1e"):
-        rec = rec.strip("\n")
-        if rec:
-            sha, parents, author, date, refs, subject = rec.split("\x1f", 5)
-            commits.append({"sha": sha, "parent": parents.split()[0] if parents else EMPTY_TREE,
-                            "parents": parents.split(),
-                            "author": author, "date": date, "refs": refs, "subject": subject})
-    return commits
-
-
-def parse_refs(decoration):
-    """Split a `git log --decorate=full` %D into [(kind, label)], kind in head/local/remote/tag."""
-    refs = []
-    for ref in filter(None, decoration.split(", ")):
-        if ref == "HEAD":
-            refs.append(("head", "HEAD"))
-        elif ref.startswith("HEAD -> "):
-            refs.append(("head", "HEAD → " + ref[len("HEAD -> "):].removeprefix("refs/heads/")))
-        elif ref.startswith("tag: "):
-            refs.append(("tag", ref[len("tag: "):].removeprefix("refs/tags/")))
-        elif ref.startswith("refs/remotes/"):
-            refs.append(("remote", ref.removeprefix("refs/remotes/")))
-        else:
-            refs.append(("local", ref.removeprefix("refs/heads/")))
-    return refs
-
-
-def graph_rows(commits):
-    """Lay out commits (newest first, each with sha and parents) in lanes. Per commit: (lane, top, bottom), where
-    top segments run from (lane, row top) to (lane, row middle) and bottom ones from the middle to the row bottom,
-    each as (from_lane, to_lane)."""
-    lanes, rows = [], []
-    for c in commits:
-        sha = c["sha"]
-        col = lanes.index(sha) if sha in lanes else _free_lane(lanes)
-        top = [(j, col if v == sha else j) for j, v in enumerate(lanes) if v is not None]
-        lanes = [None if v == sha else v for v in lanes]
-        bottom = [(j, j) for j, v in enumerate(lanes) if v is not None]
-        for k, parent in enumerate(c["parents"]):
-            if k == 0:
-                to = col
-            elif parent in lanes:
-                to = lanes.index(parent)
-            else:
-                to = _free_lane(lanes)
-            lanes[to] = parent
-            bottom.append((col, to))
-        while lanes and lanes[-1] is None:
-            lanes.pop()
-        rows.append((col, top, sorted(bottom)))
-    return rows
-
-
-def _free_lane(lanes):
-    if None not in lanes:
-        lanes.append(None)
-    return lanes.index(None)
-
-
-def parse_name_status(text, porcelain=False):
-    """Parse NUL-separated `git diff-tree --name-status -z` or `git status --porcelain -z` into
-    [(status, path, old_path)]."""
-    parts = text.split("\0")
-    files, i = [], 0
-    while i < len(parts):
-        if not parts[i]:
-            i += 1
-            continue
-        if porcelain:  # status is git's two-letter XY: index, then working tree
-            status, path = parts[i][:2], parts[i][3:]
-            i += 1
-            old = None
-            if "R" in status or "C" in status:
-                old, i = parts[i], i + 1
-        else:
-            status, i = parts[i], i + 1
-            old = None
-            if status[0] in "RC":
-                old, i = parts[i], i + 1
-            path, i = parts[i], i + 1
-            status = status[0]
-        files.append((status, path, old))
-    return files
-
-
-def checkout_state(repo):
-    """Changes whenever the log view of repo would: the working tree status, the size and mtime of each changed
-    file (so a further edit of an already modified file counts), HEAD, its upstream and the newest stash."""
-    status = git(repo, "status", "--porcelain=v1", "-z", "-uall")
-    stats = []
-    for _, path, _ in parse_name_status(status, porcelain=True):
-        try:
-            st = os.stat(os.path.join(repo, path))
-            stats.append((st.st_mtime_ns, st.st_size))
-        except OSError:
-            stats.append(None)
-    return (status, tuple(stats), git(repo, "rev-parse", "HEAD"), git(repo, "rev-parse", "@{upstream}"),
-            git(repo, "rev-parse", "-q", "--verify", "refs/stash"))
-
-
-def default_remote_branch(repo):
-    """origin's default branch (origin/HEAD, else origin/main or origin/master) as a full ref, or None."""
-    ref = git(repo, "symbolic-ref", "-q", "refs/remotes/origin/HEAD").strip()
-    if ref:
-        return ref
-    for ref in ("refs/remotes/origin/main", "refs/remotes/origin/master"):
-        if git(repo, "rev-parse", "-q", "--verify", ref).strip():
-            return ref
-    return None
-
-
-def edit_check(repo, sha):
-    """None if the message of commit sha may be edited, else the reason it may not."""
-    if not is_ancestor(repo, sha, "HEAD"):
-        return "it is not on the checked-out branch"
-    base = default_remote_branch(repo)
-    if base and is_ancestor(repo, sha, base):
-        return f"it is already merged into {base.removeprefix('refs/remotes/')}"
-    return None
-
-
-def commit_message(repo, sha):
-    return git_run(repo, "cat-file", "commit", sha).partition("\n\n")[2]
-
-
-def reword(repo, sha, message):
-    """Give commit sha a new message and return its new id. The commits after it on HEAD's branch are recreated
-    with the same trees, authors and author dates, then the branch (or a detached HEAD) moves to them in one
-    update-ref. The index and working tree are not touched: every tree stays the same."""
-    head = git_run(repo, "rev-parse", "HEAD").strip()
-    ref = git(repo, "symbolic-ref", "-q", "HEAD").strip() or "HEAD"
-    sign = ["-S"] if git(repo, "config", "--bool", "commit.gpgsign").strip() == "true" else []
-    chain = [git_run(repo, "rev-list", "--parents", "-n1", sha).split()]
-    chain += [line.split() for line in git_run(repo, "rev-list", "--reverse", "--topo-order", "--ancestry-path",
-                                               "--parents", f"{sha}..HEAD").splitlines()]
-    new = {}
-    for commit, *parents in chain:
-        headers, _, old_message = git_run(repo, "cat-file", "commit", commit).partition("\n\n")
-        tree = re.search(r"^tree (\S+)$", headers, re.M).group(1)
-        name, email, date = re.search(r"^author (.*) <(.*)> (\S+ \S+)$", headers, re.M).groups()
-        parent_args = [arg for p in parents for arg in ("-p", new.get(p, p))]
-        new[commit] = git_run(repo, "commit-tree", tree, *parent_args, *sign, "-F", "-",
-                              stdin=(message if commit == sha else old_message).encode(),
-                              env={"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email,
-                                   "GIT_AUTHOR_DATE": date}).strip()
-    git_run(repo, "update-ref", "-m", f"git_ui: reword {sha[:10]}", ref, new[head], head)
-    return new[sha]
-
-
-def split_status(entries):
-    """Split porcelain (XY, path, old) entries like `git status` does into staged and not staged lists of
-    (status, path, old). A file with both kinds of change is in both; conflicts count as not staged."""
-    staged, unstaged = [], []
-    for xy, path, old in entries:
-        if "U" in xy or xy in ("AA", "DD"):
-            unstaged.append(("U", path, None))
-        elif xy == "??":
-            unstaged.append(("??", path, None))
-        else:
-            if xy[0] != " ":
-                staged.append((xy[0], path, old))
-            if xy[1] != " ":
-                unstaged.append((xy[1], path, None))
-    return staged, unstaged
-
-
-def stage(repo, files):
-    """git add the (status, path, old) entries of the not staged list."""
-    git_run(repo, "add", "--", *[path for _, path, _ in files])
-
-
-def unstage(repo, files):
-    """Take the (status, path, old) entries of the staged list out of the index; a newly added file becomes
-    untracked again. For a staged rename both paths are restored."""
-    git_run(repo, "restore", "--staged", "--", *[p for _, path, old in files for p in (path, old) if p])
-
-
-def discard(repo, staged, unstaged):
-    """Throw away the changes of the (status, path, old) entries. A not staged file goes back to what is staged, or is
-    deleted if untracked. A staged file goes back to HEAD, losing its not staged edits too."""
-    restore = [p for _, path, old in staged for p in (path, old) if p]
-    untracked = [path for status, path, _ in unstaged if status == "??" and path not in restore]
-    edited = [path for status, path, _ in unstaged if status != "??" and path not in restore]
-    # --literal-pathspecs: a file named like a glob must not take other files with it
-    if edited:
-        git_run(repo, "--literal-pathspecs", "restore", "--", *edited)
-    if restore:
-        git_run(repo, "--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--", *restore)
-    if untracked:
-        git_run(repo, "--literal-pathspecs", "clean", "-f", "-d", "-q", "--", *untracked)
-
-
-def stashes(repo):
-    """The stashes of repo, newest first, as parse_log() dicts: "parent" is the commit the stash was made on. The
-    one at index i is stash@{i}."""
-    return parse_log(git(repo, "stash", "list", LOG_DATE, "--format=" + LOG_FORMAT))
-
-
-def stash_apply(repo, sha):
-    git_run(repo, "stash", "apply", sha)  # not -q: a conflict is only reported on stdout
-
-
-def stash_drop(repo, sha):
-    """Drop the stash that is commit sha. Looked up by id: the stash@{i} numbers shift as stashes come and go."""
-    shas = [c["sha"] for c in stashes(repo)]
-    if sha not in shas:
-        raise RuntimeError("That stash no longer exists.")
-    git_run(repo, "stash", "drop", "-q", f"stash@{{{shas.index(sha)}}}")
-
-
-def in_progress(repo, marker):
-    """True if the git dir of repo has marker, e.g. MERGE_HEAD or rebase-merge."""
-    return os.path.exists(os.path.join(repo, git(repo, "rev-parse", "--git-path", marker).strip()))
-
-
-def rebasing(repo):
-    return in_progress(repo, "rebase-merge") or in_progress(repo, "rebase-apply")
-
-
-def push_args(repo):
-    """Arguments for pushing the checked-out branch. Without an upstream of its own name (none, or a new branch
-    still tracking origin/main) it goes to origin under its own name, which becomes its upstream."""
-    branch = git(repo, "symbolic-ref", "-q", "--short", "HEAD").strip()
-    merge = git(repo, "config", f"branch.{branch}.merge").strip() if branch else ""
-    return ["push"] if merge == f"refs/heads/{branch}" else ["push", "-u", "origin", "HEAD"]
-
-
-def rebase_targets(repo):
-    """Branches the checked-out branch can be rebased onto, as full refs, origin's default branch first."""
-    head = git(repo, "symbolic-ref", "-q", "HEAD").strip()
-    refs = [r for r in git(repo, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes").splitlines()
-            if r != head and not r.endswith("/HEAD")]
-    default = default_remote_branch(repo)
-    return sorted(refs, key=lambda r: r != default)
-
-
-def ai_input(repo):
-    """What AI_TOOL gets to write a commit message from."""
-    staged = ["diff", "--cached", "--no-ext-diff", "--no-textconv"]
-    diff = git(repo, *staged)
-    if len(diff) > AI_DIFF_LIMIT:
-        diff = diff[:AI_DIFF_LIMIT] + "\n[diff cut off]"
-    return (f"Recent commit subjects:\n{git(repo, 'log', '-n10', '--format=%s')}\n"
-            f"Files:\n{git(repo, *staged, '--stat')}\nDiff:\n{diff}")
-
-
-def diff_revs(commit, area):
-    """git diff arguments for one file list: a commit vs its parent, or for local changes HEAD vs index
-    (area "staged") or index vs working tree (area "unstaged")."""
-    if commit is not None:
-        return [commit["parent"], commit["sha"]]
-    return ["--cached"] if area == "staged" else []
-
-
-def difftool_command(commit, area, status, path, old):
-    """argv that opens one file's change in DIFF_TOOL. git difftool skips untracked files, so those open in the
-    tool directly."""
-    if status == "??":
-        return [DIFF_TOOL, path]
-    return ["git", "difftool", "-y", f"--tool={DIFF_TOOL}", "-M", *diff_revs(commit, area), "--",
-            *([old] if old else []), path]
-
-
-def side_by_side(diff_text):
-    """Turn a unified diff into rows (left_no, left_text, right_no, right_text, kind),
-    kind in same/chg/del/add/gap. Missing side is None."""
-    rows, dels, adds = [], [], []
-    ln = rn = 0
-    in_hunk = False
-
-    def flush():
-        for k in range(max(len(dels), len(adds))):
-            l = dels[k] if k < len(dels) else (None, None)
-            r = adds[k] if k < len(adds) else (None, None)
-            kind = "chg" if l[0] is not None and r[0] is not None else ("del" if l[0] is not None else "add")
-            rows.append((l[0], l[1], r[0], r[1], kind))
-        dels.clear()
-        adds.clear()
-
-    for line in diff_text.split("\n"):
-        if line.startswith("@@"):
-            flush()
-            old, new = line.split(" ")[1:3]
-            ln, rn = int(old[1:].split(",")[0]), int(new[1:].split(",")[0])
-            if rows:
-                rows.append((None, "⋯", None, "⋯", "gap"))
-            in_hunk = True
-        elif not in_hunk or line.startswith("\\"):
-            continue
-        elif line.startswith("-"):
-            dels.append((ln, line[1:]))
-            ln += 1
-        elif line.startswith("+"):
-            adds.append((rn, line[1:]))
-            rn += 1
-        elif line.startswith(" "):
-            flush()
-            rows.append((ln, line[1:], rn, line[1:], "same"))
-            ln += 1
-            rn += 1
-    flush()
-    return rows
-
-
-def change_marks(rows):
-    """Runs of consecutive changed rows of one kind, as (first_row, row_count, kind)."""
-    marks = []
-    for i, row in enumerate(rows):
-        kind = row[4]
-        if kind not in MARK_COLORS:
-            continue
-        if marks and marks[-1][2] == kind and marks[-1][0] + marks[-1][1] == i:
-            marks[-1] = (marks[-1][0], marks[-1][1] + 1, kind)
-        else:
-            marks.append((i, 1, kind))
-    return marks
-
-
-# ---------------------------------------------------------------- widgets
 
 class ChangeMap(QWidget):
     """Strip beside the diff's scrollbar: one tick per run of changed rows, scaled to the whole file.
@@ -661,24 +266,18 @@ class MessageDialog(QDialog):
         return text + "\n" if text else ""
 
 
-class MainWindow(QMainWindow):
+class GitPanel(QMainWindow):
+    """Log, changed files, diff and stashes of one repository, with the git actions. Follows set_repo()."""
+
     def __init__(self):
         super().__init__()
-        self.settings = QSettings("git_ui", "gitui")
+        self.setWindowFlags(Qt.Widget)  # a pane of the app, not a window
         self.repo = None
         self.shown_state = None  # checkout_state() of what the log currently shows
+        self.shown_refs = None  # branches and tags, which checkout_state() does not cover
         self.commit = None  # dict from parse_log, or None for local changes
         self.drafts = {}  # repo -> message of a commit that was not made
-        self.resize(1600, 1000)
 
-        self.repos = QTreeWidget()
-        self.repos.setHeaderLabels(["Repositories", ""])
-        self.repos.header().setStretchLastSection(False)
-        self.repos.header().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.repos.header().setSectionResizeMode(1, QHeaderView.Fixed)
-        self.repos.setColumnWidth(1, 28)
-        self.repo_filter = QLineEdit(placeholderText="Filter repositories", clearButtonEnabled=True)
-        self.repo_filter.textChanged.connect(self.filter_repos)
         self.stashes = QTreeWidget()
         self.stashes.setHeaderLabel("Stashes")
         self.stashes.setRootIsDecorated(False)
@@ -706,8 +305,6 @@ class MainWindow(QMainWindow):
         self.files.customContextMenuRequested.connect(self.files_menu)
         self.diff = DiffView()
 
-        right_top = QSplitter(Qt.Vertical)
-        right_top.addWidget(self.details)
         files_box = QWidget()
         files_lay = QVBoxLayout(files_box)
         files_lay.setContentsMargins(0, 0, 0, 0)
@@ -728,60 +325,33 @@ class MainWindow(QMainWindow):
         buttons.addStretch()
         files_lay.addLayout(buttons)
         files_lay.addWidget(self.files)
-        right_top.addWidget(files_box)
-        top = QSplitter(Qt.Horizontal)
-        top.addWidget(self.log)
-        top.addWidget(right_top)
-        top.setSizes([900, 500])
-        center = QSplitter(Qt.Vertical)
-        center.addWidget(top)
-        center.addWidget(self.diff)
-        center.setSizes([450, 550])
-        main = QSplitter(Qt.Horizontal)
-        left = QWidget()
-        left_lay = QVBoxLayout(left)
-        left_lay.setContentsMargins(0, 0, 0, 0)
-        filter_row = QHBoxLayout()
-        filter_row.addWidget(self.repo_filter)
-        left_lay.addLayout(filter_row)
-        left_split = QSplitter(Qt.Vertical)
-        left_split.addWidget(self.repos)
-        left_split.addWidget(self.stashes)
-        left_split.setSizes([700, 300])
-        left_lay.addWidget(left_split)
-        main.addWidget(left)
-        main.addWidget(center)
-        main.setSizes([300, 1300])
-        self.setCentralWidget(main)
 
+        column = QSplitter(Qt.Vertical)
+        for widget in (self.details, self.log, files_box, self.diff, self.stashes):
+            column.addWidget(widget)
+        column.setSizes([60, 260, 240, 390, 80])
+        self.setCentralWidget(column)
+
+        # no shortcuts: the keys belong to the terminals
         style = self.style()
-        refresh = QAction(QIcon.fromTheme("view-refresh", style.standardIcon(QStyle.SP_BrowserReload)),
-                          "&Reload Repositories", self, shortcut=QKeySequence.Refresh, triggered=self.refresh,
-                          toolTip="Reload repositories and worktrees (F5)", iconText="Reload")
         self.pull_action = QAction(QIcon.fromTheme("go-bottom", style.standardIcon(QStyle.SP_ArrowDown)),
-                                   "&Pull", self, shortcut="Ctrl+Shift+L", triggered=self.pull,
-                                   toolTip="Pull the selected repository (git pull --ff-only) (Ctrl+Shift+L)")
+                                   "&Pull", self, triggered=self.pull,
+                                   toolTip="Pull the selected repository (git pull --ff-only)")
         self.commit_action = QAction(QIcon.fromTheme("document-save", style.standardIcon(QStyle.SP_DialogApplyButton)),
-                                     "&Commit…", self, shortcut="Ctrl+Return", triggered=self.commit_staged,
-                                     toolTip="Commit the staged changes (Ctrl+Enter)")
+                                     "&Commit…", self, triggered=self.commit_staged,
+                                     toolTip="Commit the staged changes")
         self.rebase_action = QAction(QIcon.fromTheme("object-rotate-right", style.standardIcon(QStyle.SP_BrowserReload)),
-                                     "Re&base…", self, shortcut="Ctrl+Shift+R", triggered=self.rebase,
-                                     toolTip="Rebase the checked-out branch onto another one (Ctrl+Shift+R)")
+                                     "Re&base…", self, triggered=self.rebase,
+                                     toolTip="Rebase the checked-out branch onto another one")
         self.push_action = QAction(QIcon.fromTheme("go-top", style.standardIcon(QStyle.SP_ArrowUp)),
-                                   "P&ush", self, shortcut="Ctrl+Shift+P", triggered=self.push,
-                                   toolTip="Push the checked-out branch (Ctrl+Shift+P)")
+                                   "P&ush", self, triggered=self.push,
+                                   toolTip="Push the checked-out branch")
         self.git_actions = [self.pull_action, self.commit_action, self.rebase_action, self.push_action]
-        menu = self.menuBar().addMenu("&Repository")
-        menu.addAction(QAction("&Add Folder…", self, shortcut=QKeySequence.Open, triggered=self.add_folder))
-        menu.addAction(refresh)
-        menu.addActions(self.git_actions)
         toolbar = self.addToolBar("Actions")  # repository actions; add more here
         toolbar.setMovable(False)
         toolbar.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        toolbar.addAction(refresh)
         toolbar.addActions(self.git_actions)
 
-        self.repos.currentItemChanged.connect(self.on_repo)
         self.log.currentItemChanged.connect(self.on_commit)
         self.stashes.currentItemChanged.connect(self.on_commit)
         self.log.itemDoubleClicked.connect(lambda item: self.edit_message(item.data(0, Qt.UserRole)))
@@ -791,105 +361,22 @@ class MainWindow(QMainWindow):
         self.files.itemSelectionChanged.connect(self.update_index_buttons)
         self.update_index_buttons()
         self.files.itemDoubleClicked.connect(self.open_in_difftool)
-        self.load_repos()
-        self.restore_repo()
         QTimer(self, interval=POLL_MS, timeout=self.poll).start()
 
-    def restore_repo(self):
-        """Select the repository or worktree that was selected last time, if it is still listed."""
-        last = self.settings.value("last_repo", "")
-        for item in self.repos.findItems("*", Qt.MatchWildcard | Qt.MatchRecursive):
-            if item.data(0, Qt.UserRole) == last:
-                if item.parent():
-                    item.parent().setExpanded(True)
-                self.repos.setCurrentItem(item)
-
-    def load_repos(self):
-        expanded = {self.repos.topLevelItem(i).data(0, Qt.UserRole) for i in range(self.repos.topLevelItemCount())
-                    if self.repos.topLevelItem(i).isExpanded()}
-        self.repos.blockSignals(True)
-        self.repos.clear()
-        for main_path in self.settings.value("repos", [], list):
-            wts = worktrees(main_path)
-            branch = wts[0][1] if wts else ""
-            item = QTreeWidgetItem([f"{os.path.basename(main_path)}  ({branch})"])
-            item.setData(0, Qt.UserRole, main_path)
-            item.setToolTip(0, main_path)
-            self.repos.addTopLevelItem(item)
-            for path, label in wts[1:]:
-                child = QTreeWidgetItem([label])
-                child.setData(0, Qt.UserRole, path)
-                child.setToolTip(0, path)
-                item.addChild(child)
-                remove = QToolButton(icon=QIcon.fromTheme("edit-delete", self.style().standardIcon(QStyle.SP_TrashIcon)),
-                                     toolTip=f"Remove worktree {label}", autoRaise=True)
-                remove.clicked.connect(lambda _=False, m=main_path, p=path, l=label: self.remove_worktree(m, p, l))
-                self.repos.setItemWidget(child, 1, remove)
-            item.setExpanded(main_path in expanded)
-        current = [it for it in self.repos.findItems("*", Qt.MatchWildcard | Qt.MatchRecursive)
-                   if it.data(0, Qt.UserRole) == self.repo]
-        if current:
-            self.repos.setCurrentItem(current[0])
-        self.repos.blockSignals(False)
-        self.filter_repos()
-        self.statusBar().showMessage(f"{self.repos.topLevelItemCount()} repositories")
-
-    def remove_worktree(self, main_path, path, label):
-        dirty = git(path, "status", "--porcelain").strip()
-        note = "\n\nIt has uncommitted changes, which will be lost." if dirty else ""
-        box = QMessageBox(QMessageBox.Warning, "Remove Worktree", f"Remove worktree '{label}'?\n\n{path}\n\n"
-                          f"The folder is deleted. The branch is kept.{note}", QMessageBox.Cancel, self)
-        confirm = box.addButton("Force Remove" if dirty else "Remove", QMessageBox.DestructiveRole)
-        box.setDefaultButton(QMessageBox.Cancel)
-        box.exec()
-        if box.clickedButton() is not confirm:
-            return
-        try:
-            git_run(main_path, "worktree", "remove", *(["--force"] if dirty else []), path)
-        except RuntimeError as e:
-            QMessageBox.warning(self, "Remove Worktree", f"Could not remove the worktree:\n{e}")
-            return
-        if self.repo == path:
-            self.repo = None
-            self.log.clear()
-        # The click came from a button that load_repos() deletes, so reload once its handler has returned.
-        QTimer.singleShot(0, self.refresh)
-        self.statusBar().showMessage(f"Removed worktree {label}")
-
-    def filter_repos(self):
-        text = self.repo_filter.text().lower()
-        for i in range(self.repos.topLevelItemCount()):
-            item = self.repos.topLevelItem(i)
-            item_match = text in item.text(0).lower()
-            child_match = False
-            for j in range(item.childCount()):
-                child = item.child(j)
-                match = item_match or text in child.text(0).lower()
-                child.setHidden(not match)
-                child_match |= match and not item_match
-            item.setHidden(not (item_match or child_match))
-            if text and child_match:
-                item.setExpanded(True)
-
-    def add_folder(self):
-        folder = QFileDialog.getExistingDirectory(self, "Add Repository Folder", os.path.expanduser("~"))
-        if not folder:
-            return
-        found = repos_under(folder)
-        if not found:
-            QMessageBox.warning(self, "Add Folder", f"No git repositories found in {folder}.")
-            return
-        repos = self.settings.value("repos", [], list)
-        new = [r for r in found if r not in repos]
-        if new:
-            self.settings.setValue("repos", sorted(repos + new, key=os.path.basename))
-            self.load_repos()
-        self.statusBar().showMessage(f"Added {len(new)} of {len(found)} repositories found in {folder}")
-
-    def refresh(self):
-        self.load_repos()
-        if self.repo:
-            self.load_log(keep_selection=True)
+    def set_repo(self, path):
+        """Show the checkout at path, or nothing if it is None."""
+        if path != self.repo:
+            self.repo = path
+            if path:
+                self.load_log()
+            else:
+                for tree in (self.log, self.stashes, self.files):
+                    tree.blockSignals(True)
+                    tree.clear()
+                    tree.blockSignals(False)
+                self.details.setPlainText("Not a git checkout")
+                self.diff.clear()
+        self.centralWidget().setEnabled(bool(path))
 
     def run_git(self, title, repo, args, then=None, stdin=None):
         """Run git in repo without blocking the window; the git buttons are off meanwhile. then(code, output) takes
@@ -1024,15 +511,9 @@ class MainWindow(QMainWindow):
         self.run_git("Push", repo, args, then)
 
     def poll(self):
-        if self.repo and checkout_state(self.repo) != self.shown_state:
+        if self.repo and (checkout_state(self.repo) != self.shown_state
+                          or git(self.repo, "for-each-ref") != self.shown_refs):
             self.load_log(keep_selection=True)
-
-    def on_repo(self, item):
-        if item:
-            self.repo = item.data(0, Qt.UserRole)
-            self.settings.setValue("last_repo", self.repo)
-            self.setWindowTitle(f"{item.text(0)} — {self.repo}")
-            self.load_log()
 
     def load_log(self, keep_selection=False, select=None):
         keep = select or (self.selection() if keep_selection else None)
@@ -1042,6 +523,7 @@ class MainWindow(QMainWindow):
         self.details.clear()
         self.diff.clear()
         self.shown_state = checkout_state(self.repo)
+        self.shown_refs = git(self.repo, "for-each-ref")
         status = parse_name_status(self.shown_state[0], porcelain=True)
         if status:
             item = QTreeWidgetItem(["", f"● Local changes ({len(status)} files)", "", ""])
@@ -1283,17 +765,3 @@ class MainWindow(QMainWindow):
         else:
             text = git(self.repo, "diff", "-M", full, *diff_revs(self.commit, area), *paths)
         self.diff.show_diff(f"{old} → {path}" if old else path, text)
-
-
-def main():
-    app = QApplication(sys.argv)
-    # Ctrl+C in the terminal quits. Python only sees the signal when it runs, so wake it up regularly.
-    signal.signal(signal.SIGINT, lambda *_: app.quit())
-    QTimer(app, interval=200, timeout=lambda: None).start()
-    win = MainWindow()
-    win.show()
-    sys.exit(app.exec())
-
-
-if __name__ == "__main__":
-    main()
