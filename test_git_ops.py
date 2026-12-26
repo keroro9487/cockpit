@@ -1,11 +1,14 @@
+import os
 import subprocess
+import sys
 
 import pytest
 
-from git_ops import (EMPTY_TREE, ai_input, change_marks, checkout_state, commit_message, difftool_command, edit_check,
-                     graph_rows, main_checkout, parse_log, parse_name_status, parse_refs, reword, side_by_side, discard,
-                     push_args, rebase_targets, rebasing, split_status, stage, stash_apply, stash_drop, stash_push,
-                     stashes, unstage)
+import git_ops
+from git_ops import (EMPTY_TREE, ai_input, change_marks, checkout_state, commit_message, diff_tool, difftool_command,
+                     discard, edit_check, graph_rows, main_checkout, parse_log, parse_name_status, parse_refs,
+                     push_args, rebase_targets, rebasing, reword, side_by_side, split_status, stage, stash_apply,
+                     stash_drop, stash_push, stashes, unstage)
 
 DIFF = """diff --git a/f.txt b/f.txt
 index 1..2 100644
@@ -124,11 +127,15 @@ def test_checkout_state_changes_on_new_file_edit_and_commit(tmp_path):
 
 def test_difftool_command():
     commit = {"sha": "abc", "parent": "def"}
+    found = ("--tool=meld", None)
     tool = ["git", "difftool", "-y", "--tool=meld", "-M"]
-    assert difftool_command(None, "unstaged", "M", "a.cpp", None) == tool + ["--", "a.cpp"]
-    assert difftool_command(None, "staged", "M", "a.cpp", None) == tool + ["--cached", "--", "a.cpp"]
-    assert difftool_command(commit, None, "R", "new.h", "old.h") == tool + ["def", "abc", "--", "old.h", "new.h"]
-    assert difftool_command(None, "unstaged", "??", "n.txt", None) == ["meld", "n.txt"]
+    assert difftool_command(found, None, "unstaged", "M", "a.cpp", None) == tool + ["--", "a.cpp"]
+    assert difftool_command(found, None, "staged", "M", "a.cpp", None) == tool + ["--cached", "--", "a.cpp"]
+    assert difftool_command(found, commit, None, "R", "new.h", "old.h") == tool + ["def", "abc", "--", "old.h", "new.h"]
+    assert difftool_command(found, None, "unstaged", "??", "n.txt", None) == [
+        "git", "difftool", "-y", "--tool=meld", "--no-index", "--", "/dev/null", "n.txt"]
+    program = ("--extcmd=viewer", ["viewer"])
+    assert difftool_command(program, None, "unstaged", "??", "n.txt", None) == ["viewer", "n.txt"]
 
 
 def test_split_status_lists_a_file_with_both_kinds_of_change_twice():
@@ -344,3 +351,21 @@ def test_ai_input_has_the_staged_diff_only(tmp_path):
     text = ai_input(str(tmp_path))
     assert "c3\nc2\nc1" in text and "+staged change" in text
     assert "not staged change" not in text
+
+
+def test_diff_tool_is_the_setting_then_git_then_meld(monkeypatch, tmp_path):
+    subprocess.run(["git", "init", "-q", tmp_path], check=True)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setattr(git_ops, "find_meld", lambda: None)
+    repo, python = str(tmp_path), sys.executable.replace("\\", "/")
+
+    assert diff_tool(repo, "") is None
+    assert diff_tool(repo, "no-such-program") is None
+    assert diff_tool(repo, '"unbalanced') is None
+    monkeypatch.setattr(git_ops, "find_meld", lambda: python)
+    assert diff_tool(repo, "")[0] == f'--extcmd="{python}"'
+    subprocess.run(["git", "-C", repo, "config", "diff.tool", "kdiff3"], check=True)
+    assert diff_tool(repo, "") == ("--tool=kdiff3", None)
+    option, argv = diff_tool(repo, f'"{python}" -I')
+    assert option == f'--extcmd="{python}" -I' and argv[1:] == ["-I"]

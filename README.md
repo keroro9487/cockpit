@@ -36,21 +36,30 @@ cd cockpit
 ## Using it
 
 - **New Session**: pick a repository and a branch above the button. With a branch, Claude runs in a worktree of its own,
-  by default `~/work/ad/wt/<project>/<branch>`. With the branch left empty, it runs in the repository folder.
+  `<worktree folder>/<project>/<branch>`; the app asks for the folder the first time. With the branch left empty, it runs in the repository folder.
   A worktree has one session: where there is one already, the button reads **Go to Session**.
 - **Terminal** opens a shell (PowerShell on Windows) in the session's worktree.
 - Closing the app stops Claude. Picking the session again resumes the conversation.
 - Alt+Up / Down switch sessions, Alt+Left / Right switch tabs, Alt+J jumps to the next session that needs you.
 - Ctrl+Shift+C / V copy and paste.
 
+## Settings
+
+| Setting | Empty means |
+|---|---|
+| Worktree folder | asked for when the first worktree is made |
+| Repositories folder | only repositories opened with **Browse…** are listed; else its checkouts are listed too |
+| Side chat folder | `claude_cockpit/ask` in the platform's application data folder |
+| Diff tool | git's `diff.tool`, else [Meld](https://meldmerge.org) |
+
+The diff tool is for double-clicking a file in the git pane. It is a command that takes two files, such as
+`code --wait --diff`.
+
 ## Optional setup
 
 - `~/.config/claude_cockpit/repos.md`: notes on which repository covers what, read by Claude when you ask it
-  to start a task.
-- `~/script/will_git.py`: if present, it creates worktrees instead of `git worktree add`. It is run as
-  `will_git.py wt <branch>` in the repository and must print the worktree path last.
-- `instructions.md` is appended to every session's system prompt. It mentions Jira tickets; edit it to
-  fit your workflow.
+  to start a task. A branch naming rule can go there too.
+- `instructions.md` is appended to every session's system prompt; edit it to fit your workflow.
 
 ## Tests
 

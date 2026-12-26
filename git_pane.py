@@ -3,6 +3,7 @@
 From git_ui, MIT license, see gitui.LICENSE."""
 import os
 import shutil
+import sys
 import tempfile
 
 from PySide6.QtCore import (QProcess, QProcessEnvironment, QRect, QTimer, Qt)
@@ -14,7 +15,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QHB
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from git_ops import (LOG_DATE, LOG_FORMAT, ai_input, change_marks, checkout_state, commit_message,
-                     default_remote_branch, diff_revs, difftool_command, discard, edit_check, git, graph_rows,
+                     default_remote_branch, diff_revs, diff_tool, difftool_command, discard, edit_check, git, graph_rows,
                      in_progress, is_ancestor, parse_log, parse_name_status, parse_refs, push_args, rebase_targets,
                      rebasing, reword, side_by_side, split_status, stage, stash_apply, stash_drop, stash_push, stashes,
                      unstage)
@@ -269,6 +270,8 @@ class MessageDialog(QDialog):
 
 class GitPanel(QMainWindow):
     """Log, changed files, diff and stashes of one repository, with the git actions. Follows set_repo()."""
+
+    diff_tool = ""  # command of the settings
 
     def __init__(self):
         super().__init__()
@@ -754,7 +757,15 @@ class GitPanel(QMainWindow):
         if not item.data(0, Qt.UserRole):
             return
         status, path, old, area = item.data(0, Qt.UserRole)
-        argv = difftool_command(self.commit, area, status, path, old)
+        tool = diff_tool(self.repo, self.diff_tool)
+        if not tool:
+            what = f"Cannot run the diff tool: {self.diff_tool}" if self.diff_tool else "No diff tool found."
+            install = {"win32": "winget install Meld.Meld", "darwin": "brew install --cask meld"}.get(
+                sys.platform, "sudo apt install meld (or your package manager)")
+            QMessageBox.warning(self, "Diff Tool", f"{what}\n\nInstall Meld with:\n{install}\n\n"
+                                                   "Or choose another tool in Settings, or set git's diff.tool.")
+            return
+        argv = difftool_command(tool, self.commit, area, status, path, old)
         proc = QProcess()
         proc.setProgram(argv[0])
         proc.setArguments(argv[1:])

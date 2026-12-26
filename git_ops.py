@@ -3,9 +3,11 @@
 From git_ui, MIT license, see gitui.LICENSE."""
 import os
 import re
+import shlex
+import shutil
 import subprocess
+import sys
 
-DIFF_TOOL = "meld"
 AI_DIFF_LIMIT = 100_000  # characters
 CHANGED = ("del", "add", "chg")  # the kinds of side_by_side() rows that differ
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -326,12 +328,44 @@ def diff_revs(commit, area):
     return ["--cached"] if area == "staged" else []
 
 
-def difftool_command(commit, area, status, path, old):
-    """argv that opens one file's change in DIFF_TOOL. git difftool skips untracked files, so those open in the
-    tool directly."""
+def find_meld():
+    """Path of an installed Meld, or None. Its Windows installer does not put it on PATH."""
+    found = shutil.which("meld")
+    if found or sys.platform != "win32":
+        return found
+    local = os.environ.get("LOCALAPPDATA")
+    folders = (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"),
+               local and os.path.join(local, "Programs"))
+    paths = (os.path.join(folder, "Meld", "Meld.exe") for folder in folders if folder)
+    return next((path for path in paths if os.path.isfile(path)), None)
+
+
+def diff_tool(repo, command):
+    """The diff tool to use: command from the settings, else git's diff.tool, else Meld. Returns (git difftool option,
+    argv of the program or None if only git knows it), or None if there is no tool to run."""
+    if not command:
+        name = git(repo, "config", "diff.tool").strip()
+        if name:
+            return f"--tool={name}", None
+        meld = find_meld()
+        if not meld:
+            return None
+        command = '"' + meld.replace("\\", "/") + '"'
+    try:
+        argv = shlex.split(command)  # git runs it through a shell too
+    except ValueError:
+        return None
+    program = argv and shutil.which(argv[0])
+    return (f"--extcmd={command}", [program, *argv[1:]]) if program else None
+
+
+def difftool_command(tool, commit, area, status, path, old):
+    """argv that opens one file's change in the tool diff_tool() found. git difftool skips untracked files, so those
+    open in the program directly."""
+    option, argv = tool
     if status == "??":
-        return [DIFF_TOOL, path]
-    return ["git", "difftool", "-y", f"--tool={DIFF_TOOL}", "-M", *diff_revs(commit, area), "--",
+        return [*argv, path] if argv else ["git", "difftool", "-y", option, "--no-index", "--", "/dev/null", path]
+    return ["git", "difftool", "-y", option, "-M", *diff_revs(commit, area), "--",
             *([old] if old else []), path]
 
 

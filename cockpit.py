@@ -10,7 +10,7 @@ import time
 import uuid
 import zlib
 
-from PySide6.QtCore import QEvent, QPointF, QProcess, QSettings, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QPointF, QProcess, QSettings, QSize, QStandardPaths, Qt, QTimer
 from PySide6.QtGui import (QAction, QColor, QFont, QFontInfo, QIcon, QKeySequence, QPainter, QPen, QPixmap,
                            QPolygonF, QShortcut)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
@@ -28,9 +28,10 @@ from terminal import DEFAULT_FONT, Terminal
 POLL_MS = 2000
 STAR_ROLE = Qt.UserRole + 1  # Qt.UserRole holds the task id
 STAR_BACKGROUND = "#fff1a8"
-WT_SCRIPT = os.path.expanduser("~/script/will_git.py")
 HERE = os.path.dirname(os.path.abspath(__file__))
-ASK_DIR = os.path.expanduser("~/work/ask")  # where the side chat runs
+# where the side chat runs, unless the settings say otherwise: in the platform's folder for application data
+ASK_DIR = os.path.normpath(os.path.join(QStandardPaths.writableLocation(QStandardPaths.GenericDataLocation),
+                                        "claude_cockpit", "ask"))
 COMMIT_PROMPT = ("Commit the current work: stage only the files that belong to it (no unrelated, generated, "
                  "temporary or secret files), write a commit message that follows this repository's conventions, and "
                  "commit. Do not push. Then list what you committed and what you left out.")
@@ -75,17 +76,14 @@ def shell_argv():
     return [os.environ.get("SHELL", "/bin/bash")]
 
 
-def worktree_command(repo, branch):
-    """(argv, path) that creates a worktree for branch. path is None if argv prints it as its last line."""
-    if os.path.isfile(WT_SCRIPT):  # your own worktree script goes first
-        python = [sys.executable] if sys.platform == "win32" else []
-        return [*python, WT_SCRIPT, "wt", branch], None
-    path = os.path.join(cockpit_new.WORK, "wt", os.path.basename(repo), branch)
+def worktree_command(folder, repo, branch):
+    """(argv, path) that creates a worktree for branch under folder."""
+    path = os.path.join(folder, os.path.basename(repo), branch)
     exists = git(repo, "for-each-ref", f"refs/heads/{branch}", f"refs/remotes/*/{branch}")
     return ["git", "worktree", "add", *([path, branch] if exists else ["-b", branch, path])], path
 
 
-def claude_argv(session_id, name, prompt=""):
+def claude_argv(session_id, name, prompt="", worktree_dir=""):
     """Resume the conversation if it has a transcript, else start one under that id."""
     transcript = os.path.expanduser(f"~/.claude/projects/*/{session_id}.jsonl")
     how = "--resume" if glob.glob(transcript) else "--session-id"
@@ -93,6 +91,8 @@ def claude_argv(session_id, name, prompt=""):
         instructions = f.read().replace("{script}", script_command("cockpit_new.py"))
     instructions = instructions.replace("{todo}", script_command("cockpit_todo.py"))
     instructions = instructions.replace("{notes}", cockpit_new.NOTES)
+    worktrees_in = worktree_dir.replace("\\", "/") or "a folder the app asks the user for"
+    instructions = instructions.replace("{worktrees}", worktrees_in)
     return ["claude", how, session_id, "--name", name, "--append-system-prompt", instructions,
             *(["--", prompt] if prompt else [])]
 
@@ -371,6 +371,8 @@ class BranchBox(QComboBox):
 class SessionForm(QWidget):
     """Repository and branch of a new session."""
 
+    browse_from = ""  # the repositories folder of the settings
+
     def __init__(self, repos):
         super().__init__()
         self.repo = QComboBox(sizeAdjustPolicy=QComboBox.AdjustToMinimumContentsLengthWithIcon,
@@ -407,7 +409,7 @@ class SessionForm(QWidget):
         self.branch.load(self.repo.currentData())
 
     def browse(self):
-        folder = QFileDialog.getExistingDirectory(self, "Repository", os.path.expanduser("~/work"))
+        folder = QFileDialog.getExistingDirectory(self, "Repository", self.browse_from or os.path.expanduser("~"))
         repo = folder and main_checkout(folder)
         if repo:
             self.select_repo(os.path.normpath(repo))
@@ -451,11 +453,40 @@ class SuggestionDialog(QDialog):
         self.message.setText(f"{note}: {self.prompt}")
 
 
-class SettingsDialog(QDialog):
-    """The terminals' font and the model of AI Commit. changed(family, size) is called on every font change, to preview
-    it."""
+class PathEdit(QWidget):
+    """A line for a path, with a Browse button. For a command, the file picked is quoted."""
 
-    def __init__(self, parent, family, size, changed, commit_model):
+    def __init__(self, value, placeholder, command=False):
+        super().__init__()
+        self.command = command
+        self.line = QLineEdit(value, placeholderText=placeholder, minimumWidth=360)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.line, 1)
+        lay.addWidget(QPushButton("Browse…", clicked=self.browse, autoDefault=False))
+
+    def browse(self):
+        start = self.line.text() or os.path.expanduser("~")
+        if self.command:
+            path = QFileDialog.getOpenFileName(self, "Program")[0]
+            path = path and f'"{path}"'
+        else:
+            path = QFileDialog.getExistingDirectory(self, "Folder", start)
+        if path:
+            self.line.setText(path)
+
+    def value(self):
+        text = self.line.text().strip()
+        if self.command or not text:
+            return text
+        return os.path.abspath(os.path.expanduser(text))
+
+
+class SettingsDialog(QDialog):
+    """The terminals' font, the model of AI Commit, the folders and the diff tool. changed(family, size) is called on
+    every font change, to preview it."""
+
+    def __init__(self, parent, family, size, changed, commit_model, paths):
         super().__init__(parent)
         self.setWindowTitle("Settings")
         self.family = QFontComboBox()
@@ -469,6 +500,15 @@ class SettingsDialog(QDialog):
             self.commit_model.addItem(model.capitalize(), model)
         self.commit_model.setCurrentIndex(max(0, self.commit_model.findData(commit_model)))
         self.commit_model.setToolTip("Another model commits in the background, on a copy of the conversation")
+        self.paths = {}  # setting -> PathEdit
+        rows = (("worktree_dir", "Worktree folder", "Asked for when the first worktree is made"),
+                ("repos_dir", "Repositories folder", "Empty: only repositories opened with Browse"),
+                ("ask_dir", "Side chat folder", ASK_DIR),
+                ("diff_tool", "Diff tool", "Empty: git's diff.tool, else Meld"))
+        for key, _, placeholder in rows:
+            self.paths[key] = PathEdit(paths.get(key, ""), placeholder, command=key == "diff_tool")
+        self.paths["ask_dir"].setToolTip("Used the next time the side chat starts, with a new conversation")
+        self.paths["diff_tool"].setToolTip("A command that takes two files, for example: code --wait --diff")
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -476,6 +516,8 @@ class SettingsDialog(QDialog):
         form.addRow("Terminal font", self.family)
         form.addRow("Font size", self.size)
         form.addRow("AI Commit model", self.commit_model)
+        for key, label, _ in rows:
+            form.addRow(label, self.paths[key])
         form.addRow(buttons)
         for signal_ in (self.family.currentFontChanged, self.size.valueChanged):
             signal_.connect(lambda _: changed(*self.choice()))
@@ -510,6 +552,7 @@ class Cockpit(QMainWindow):
         self.list.itemClicked.connect(self.on_session)  # a second click restarts an exited Claude
         self.list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.list.customContextMenuRequested.connect(self.session_menu)
+        SessionForm.browse_from = self.settings.value("repos_dir", "")
         self.form = SessionForm(self.repos())
         self.new_button = QPushButton("New Session", clicked=self.start_from_form)
         self.form.repo.currentIndexChanged.connect(lambda _: self.update_new_button())
@@ -554,6 +597,7 @@ class Cockpit(QMainWindow):
         lay.addWidget(self.stack, 1)
 
         self.git = GitPanel()
+        self.git.diff_tool = self.settings.value("diff_tool", "")
         self.git.set_repo(None)
         self.git.centralWidget().setEnabled(False)
 
@@ -599,14 +643,25 @@ class Cockpit(QMainWindow):
 
     def edit_settings(self):
         before = Terminal.font_choice
-        dialog = SettingsDialog(self, *before, self.set_font, self.settings.value("commit_model", ""))
+        paths = {key: self.settings.value(key, "") for key in ("worktree_dir", "repos_dir", "ask_dir", "diff_tool")}
+        dialog = SettingsDialog(self, *before, self.set_font, self.settings.value("commit_model", ""), paths)
         if dialog.exec() == QDialog.Accepted:
             self.set_font(*dialog.choice())
             self.settings.setValue("font_family", dialog.choice()[0])
             self.settings.setValue("font_size", dialog.choice()[1])
             self.settings.setValue("commit_model", dialog.commit_model.currentData())
+            for key, edit in dialog.paths.items():
+                self.settings.setValue(key, edit.value())
+            self.apply_paths()
         else:
             self.set_font(*before)
+
+    def apply_paths(self):
+        self.git.diff_tool = self.settings.value("diff_tool", "")
+        SessionForm.browse_from = self.settings.value("repos_dir", "")
+        for repo in self.repos():
+            self.form.add_repo(repo)
+        self.save_repos()
 
     def set_font(self, family, size):
         Terminal.font_choice = (family, size)
@@ -749,7 +804,8 @@ class Cockpit(QMainWindow):
             self.drop_terminal(path)
             terminal = None
         if not terminal and os.path.isdir(path):
-            terminal = self.terminals[path] = Terminal(path, claude_argv(session["id"], session["name"], prompt))
+            argv = claude_argv(session["id"], session["name"], prompt, self.settings.value("worktree_dir", ""))
+            terminal = self.terminals[path] = Terminal(path, argv)
             self.wire_keys(terminal)
             tabs = self.tabs_of(path)
             tabs.insertTab(0, terminal, "Claude")
@@ -897,9 +953,18 @@ class Cockpit(QMainWindow):
             self.ask.dispose()
             self.ask = None
         if not self.ask:
-            os.makedirs(ASK_DIR, exist_ok=True)
+            folder = self.settings.value("ask_dir", "") or ASK_DIR
+            try:
+                os.makedirs(folder, exist_ok=True)
+            except OSError as e:
+                QMessageBox.warning(self, "Ask", f"Cannot use the side chat folder:\n{e}")
+                return
+            if self.settings.value("ask_folder", "") != folder:  # Claude resumes only in the folder it started in
+                self.ask_id = str(uuid.uuid4())
+                self.settings.setValue("ask_folder", folder)
             self.settings.setValue("ask", self.ask_id)
-            self.ask = Terminal(ASK_DIR, claude_argv(self.ask_id, "ask"))
+            worktree_dir = self.settings.value("worktree_dir", "")
+            self.ask = Terminal(folder, claude_argv(self.ask_id, "ask", worktree_dir=worktree_dir))
             self.wire_keys(self.ask)
             self.ask_layout.addWidget(self.ask)
         self.ask.setFocus()
@@ -908,7 +973,8 @@ class Cockpit(QMainWindow):
 
     def repos(self):
         saved = self.settings.value("repos", [], list)
-        found = {os.path.normpath(m) for r in saved if os.path.isdir(r) and (m := main_checkout(r))}
+        cloned = cockpit_new.cloned_in(self.settings.value("repos_dir", ""))
+        found = {os.path.normpath(m) for r in (*saved, *cloned) if os.path.isdir(r) and (m := main_checkout(r))}
         return sorted(found, key=os.path.basename)
 
     def save_repos(self):
@@ -916,6 +982,8 @@ class Cockpit(QMainWindow):
         os.makedirs(cockpit_new.STATE, exist_ok=True)
         with open(os.path.join(cockpit_new.STATE, "repos.json"), "w") as f:
             json.dump(self.repos(), f)
+        with open(os.path.join(cockpit_new.STATE, cockpit_new.REPOS_FOLDER), "w", encoding="utf-8") as f:
+            f.write(self.settings.value("repos_dir", ""))
 
     def take_request(self):
         """Show the oldest session a Claude suggested, one at a time."""
@@ -954,10 +1022,16 @@ class Cockpit(QMainWindow):
             self.start_claude(repo, branch, path, prompt)
             return
 
-        argv, expected = worktree_command(repo, branch)
+        folder = self.settings.value("worktree_dir", "")
+        if not folder:
+            folder = QFileDialog.getExistingDirectory(self, "Folder for new worktrees", os.path.expanduser("~"))
+            if not folder:
+                return
+            folder = os.path.normpath(folder)
+            self.settings.setValue("worktree_dir", folder)
+        argv, path = worktree_command(folder, repo, branch)
 
         def created(code, out):
-            path = expected or (out.splitlines()[-1] if out else "")
             if not code and os.path.isdir(path):
                 self.start_claude(repo, branch, path, prompt)
             else:

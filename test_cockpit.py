@@ -26,7 +26,6 @@ def state(monkeypatch, tmp_path):
     monkeypatch.setattr(cockpit_new, "STATE", str(tmp_path / "state"))
     monkeypatch.setattr(cockpit_new, "REQUESTS", str(tmp_path / "state/requests"))
     monkeypatch.setattr(cockpit_new, "NOTES", str(tmp_path / "repos.md"))
-    monkeypatch.setattr(cockpit_new, "WORK", str(tmp_path / "work"))
 
 
 @pytest.fixture(scope="module")
@@ -231,6 +230,7 @@ def test_suggested_session_is_shown_once_and_starts_on_ok(app, monkeypatch, tmp_
     monkeypatch.setattr(cockpit.Cockpit, "poll", lambda self: None)
     started, shown = [], []
     monkeypatch.setattr(cockpit.Cockpit, "select", lambda self, path, prompt="": started.append((path, prompt)))
+    cockpit.QSettings("claude_cockpit", "cockpit").setValue("repos_dir", str(tmp_path / "work"))
     window = cockpit.Cockpit()
 
     cockpit_new.main(["--list"])
@@ -409,3 +409,40 @@ def test_push_offers_force_on_default_branch(app, monkeypatch, tmp_path, seen, p
     assert len(asked) == 1 and "default branch" in asked[0]
     assert (g(origin, "rev-parse", "main") == g(work, "rev-parse", "main")) is pushed
     assert bool(warned) is not pushed
+
+
+def test_worktree_folder_is_asked_for_once(app, monkeypatch, tmp_path):
+    repo, folder = str(tmp_path / "proj"), str(tmp_path / "trees")
+    subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+    monkeypatch.setattr(cockpit.Cockpit, "poll", lambda self: None)
+    window = cockpit.Cockpit()
+    asked, created = [], []
+    answers = iter(["", folder])
+    monkeypatch.setattr(cockpit.QFileDialog, "getExistingDirectory", lambda *a: asked.append(1) or next(answers))
+    monkeypatch.setattr(window, "run", lambda title, cwd, argv, then: created.append(argv))
+
+    window.new_session(repo, "one")  # cancelled
+    assert not created
+    window.new_session(repo, "two")
+    window.new_session(repo, "three")
+    assert len(asked) == 2
+    assert [argv[-1] for argv in created] == [cockpit.os.path.join(folder, "proj", b) for b in ("two", "three")]
+
+
+def test_path_settings_are_kept_and_applied(app, monkeypatch, tmp_path):
+    repo = str(tmp_path / "repos/proj")
+    subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+    monkeypatch.setattr(cockpit.Cockpit, "poll", lambda self: None)
+    window = cockpit.Cockpit()
+    assert window.form.repo.count() == 0 and cockpit_new.known_repos() == []
+
+    def fill(dialog):
+        dialog.paths["repos_dir"].line.setText(str(tmp_path / "repos"))
+        dialog.paths["diff_tool"].line.setText(" code --wait --diff ")
+        return cockpit.QDialog.Accepted
+
+    monkeypatch.setattr(cockpit.SettingsDialog, "exec", fill)
+    window.edit_settings()
+    assert window.form.repo.itemData(0) == repo and cockpit_new.known_repos() == [repo]
+    assert window.git.diff_tool == "code --wait --diff"
+    assert cockpit.Cockpit().git.diff_tool == "code --wait --diff"
