@@ -14,11 +14,12 @@ from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QHB
                                QStyle, QStyleOptionViewItem, QStyledItemDelegate, QTextBrowser, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from app.git.ops import (LOG_DATE, LOG_FORMAT, ai_input, change_marks, checkout_state, commit_message,
+from app.git.ops import (LOG_DATE, LOG_FORMAT, ai_input, change_marks, commit_message,
                          default_remote_branch, diff_revs, diff_tool, difftool_command, discard, edit_check, git, graph_rows,
-                         in_progress, is_ancestor, parse_log, parse_name_status, parse_refs, push_args, rebase_targets,
+                         in_progress, is_ancestor, log_state, parse_log, parse_name_status, parse_refs, push_args, rebase_targets,
                          rebasing, reword, side_by_side, split_status, stage, stash_apply, stash_drop, stash_push, stashes,
                          unstage)
+from app.widgets.background import Background
 
 AI_TOOL = "claude"
 # No tools, hooks or settings: the diff is untrusted input
@@ -279,6 +280,7 @@ class GitPanel(QMainWindow):
         self.repo = None
         self.shown_state = None  # checkout_state() of what the log currently shows
         self.shown_refs = None  # branches and tags, which checkout_state() does not cover
+        self.watcher = Background(self)
         self.commit = None  # dict from parse_log, or None for local changes
         self.drafts = {}  # repo -> message of a commit that was not made
 
@@ -521,9 +523,16 @@ class GitPanel(QMainWindow):
         self.run_git("Push", repo, args, then)
 
     def poll(self):
-        if self.repo and (checkout_state(self.repo) != self.shown_state
-                          or git(self.repo, "for-each-ref") != self.shown_refs):
-            self.load_log(keep_selection=True)
+        repo, shown = self.repo, (self.shown_state, self.shown_refs)
+        if not repo:
+            return
+
+        def check(state):
+            # not if the pane moved to another checkout or was reloaded meanwhile: the answer is about the old view
+            if repo == self.repo and shown == (self.shown_state, self.shown_refs) and state != shown:
+                self.load_log(keep_selection=True)
+
+        self.watcher.run(lambda: log_state(repo), check)
 
     def load_log(self, keep_selection=False, select=None):
         keep = select or (self.selection() if keep_selection else None)
@@ -532,8 +541,7 @@ class GitPanel(QMainWindow):
         self.files.clear()
         self.details.clear()
         self.diff.clear()
-        self.shown_state = checkout_state(self.repo)
-        self.shown_refs = git(self.repo, "for-each-ref")
+        self.shown_state, self.shown_refs = log_state(self.repo)
         status = parse_name_status(self.shown_state[0], porcelain=True)
         if status:
             item = QTreeWidgetItem(["", f"● Local changes ({len(status)} files)", "", ""])

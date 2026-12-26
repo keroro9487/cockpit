@@ -151,7 +151,8 @@ def parse_name_status(text, porcelain=False):
 def checkout_state(repo):
     """Changes whenever the log view of repo would: the working tree status, the size and mtime of each changed
     file (so a further edit of an already modified file counts), HEAD, its upstream and the newest stash."""
-    status = git(repo, "status", "--porcelain=v1", "-z", "-uall")
+    # no optional locks: it runs in the background, where holding index.lock would make a Stage or Commit fail
+    status = git(repo, "--no-optional-locks", "status", "--porcelain=v1", "-z", "-uall")
     stats = []
     for _, path, _ in parse_name_status(status, porcelain=True):
         try:
@@ -161,6 +162,11 @@ def checkout_state(repo):
             stats.append(None)
     return (status, tuple(stats), git(repo, "rev-parse", "HEAD"), git(repo, "rev-parse", "@{upstream}"),
             git(repo, "rev-parse", "-q", "--verify", "refs/stash"))
+
+
+def log_state(repo):
+    """checkout_state() and the branches and tags, which it does not cover."""
+    return checkout_state(repo), git(repo, "for-each-ref")
 
 
 def default_remote_branch(repo):

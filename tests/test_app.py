@@ -56,6 +56,39 @@ def test_git_panel_follows_repo_and_takes_no_shortcuts(app, tmp_path):
     assert panel.log.topLevelItemCount() == 0 and panel.files.topLevelItemCount() == 0
 
 
+def wait_for(app, done):
+    deadline = time.monotonic() + 30
+    while not done() and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+    assert done()
+
+
+def test_git_panel_poll_picks_up_a_change_in_the_background(app, tmp_path):
+    subprocess.run(["git", "init", "-q", tmp_path], check=True)
+    panel = main_window.GitPanel()
+    panel.set_repo(str(tmp_path))
+    (tmp_path / "new.txt").write_text("x\n")
+    panel.poll()
+    assert panel.log.topLevelItemCount() == 0  # poll() returned before git answered
+    wait_for(app, lambda: panel.log.topLevelItemCount() == 1)
+    panel.set_repo(None)
+
+
+def test_header_follows_a_branch_switch_in_the_background(app, monkeypatch, tmp_path):
+    repo = str(tmp_path / "fresh")
+    subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    window = main_window.Cockpit()
+    window.sessions = {repo: {"id": "1", "name": "A"}}
+    window.current = repo
+    window.follow(repo)
+    assert "fresh  ⎇ main" in window.header.text()
+    subprocess.run(["git", "-C", repo, "symbolic-ref", "HEAD", "refs/heads/other"], check=True)
+    window.refresh()
+    wait_for(app, lambda: "⎇ other" in window.header.text())
+
+
 def test_sessions_are_kept_and_nothing_runs_until_picked(app, monkeypatch, tmp_path):
     monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
     first = main_window.Cockpit()

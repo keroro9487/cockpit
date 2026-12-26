@@ -19,6 +19,7 @@ from app.git.pane import GitPanel
 from app.sessions import (ASK_DIR, COMMIT_PROMPT, COMMIT_TOOLS, age_label, branch_of, checkout_for, checkout_of,
                       claude_argv, has_transcript, session_color, shell_argv, status_label, worktree_command)
 from app.terminal.terminal import DEFAULT_FONT, Terminal
+from app.widgets.background import Background
 from app.widgets.dialogs import SettingsDialog, SuggestionDialog
 from app.widgets.icons import clear_icon, commit_icon, compact_icon, dot, terminal_icon
 from app.widgets.session_form import SessionForm
@@ -40,6 +41,8 @@ class Cockpit(QMainWindow):
         self.tabs = {}  # worktree -> QTabWidget: its claude, then any shells
         self.since = {}  # worktree -> (status of its Claude, when it was first seen)
         self.current = None
+        self.follower = Background(self)
+        self.mains = {}  # checkout -> name of its repository, which does not change
         self.ask = None  # Terminal of the side chat, the same for every session
         self.ask_id = self.settings.value("ask", "") or str(uuid.uuid4())
         self.asking = False  # a suggested session is on screen
@@ -222,7 +225,7 @@ class Cockpit(QMainWindow):
         if changed:
             self.save()
         if self.current in self.sessions:  # Claude may have moved to another folder
-            self.follow(self.current)
+            self.follow(self.current, later=True)
 
     def track(self, path, status):
         """Note a change of state, flash the taskbar if it is one to look at, and return its age."""
@@ -431,15 +434,31 @@ class Cockpit(QMainWindow):
             self.stack.removeWidget(tabs)
             tabs.deleteLater()
 
-    def follow(self, path):
+    def follow(self, path, later=False):
+        """Point the header and git pane at where path's Claude is; later asks git without blocking the window."""
         cwd = (self.live(path) or {}).get("cwd", path)
-        repo = checkout_of(cwd)
-        self.git.set_repo(repo)
-        branch = branch_of(repo) if repo else "no git"
-        name = os.path.basename(main_checkout(repo) or repo) if repo else cwd
-        self.header.setText(f"{name}  ⎇ {branch}   —   {self.sessions[path]['name']}")
-        self.header.setStyleSheet(f"background: {session_color(path)}; color: white; padding: 6px; "
-                                  "font-weight: bold;")
+
+        def look():
+            repo = checkout_of(cwd)
+            if not repo:
+                return None, "no git", cwd
+            if repo not in self.mains:
+                self.mains[repo] = os.path.basename(main_checkout(repo) or repo)
+            return repo, branch_of(repo), self.mains[repo]
+
+        def show(found):
+            if path != self.current or path not in self.sessions:  # switched while git was running
+                return
+            repo, branch, name = found
+            self.git.set_repo(repo)
+            self.header.setText(f"{name}  ⎇ {branch}   —   {self.sessions[path]['name']}")
+            self.header.setStyleSheet(f"background: {session_color(path)}; color: white; padding: 6px; "
+                                      "font-weight: bold;")
+
+        if later:
+            self.follower.run(look, show)
+        else:
+            show(look())
 
     def drop_terminal(self, path):
         terminal = self.terminals.pop(path, None)
