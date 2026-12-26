@@ -83,10 +83,13 @@ def worktree_command(folder, repo, branch):
     return ["git", "worktree", "add", *([path, branch] if exists else ["-b", branch, path])], path
 
 
+def has_transcript(session_id):
+    return bool(glob.glob(os.path.expanduser(f"~/.claude/projects/*/{session_id}.jsonl")))
+
+
 def claude_argv(session_id, name, prompt="", worktree_dir=""):
     """Resume the conversation if it has a transcript, else start one under that id."""
-    transcript = os.path.expanduser(f"~/.claude/projects/*/{session_id}.jsonl")
-    how = "--resume" if glob.glob(transcript) else "--session-id"
+    how = "--resume" if has_transcript(session_id) else "--session-id"
     with open(os.path.join(HERE, "instructions.md"), encoding="utf-8") as f:
         instructions = f.read().replace("{script}", script_command("cockpit_new.py"))
     instructions = instructions.replace("{todo}", script_command("cockpit_todo.py"))
@@ -499,7 +502,7 @@ class SettingsDialog(QDialog):
         for model in COMMIT_MODELS:
             self.commit_model.addItem(model.capitalize(), model)
         self.commit_model.setCurrentIndex(max(0, self.commit_model.findData(commit_model)))
-        self.commit_model.setToolTip("Another model commits in the background, on a copy of the conversation")
+        self.commit_model.setToolTip("Commits in the background, on a copy of the conversation")
         self.paths = {}  # setting -> PathEdit
         rows = (("worktree_dir", "Worktree folder", "Asked for when the first worktree is made"),
                 ("repos_dir", "Repositories folder", "Empty: only repositories opened with Browse"),
@@ -609,7 +612,8 @@ class Cockpit(QMainWindow):
         self.committing = False  # in the background
         self.commit_button = QAction(commit_icon(), "AI Commit", self, enabled=False,
                                      triggered=self.ai_commit,
-                                     toolTip="Have Claude stage the files of its work and commit them (model: see Settings)")
+                                     toolTip="Have Claude stage the files of its work and commit them, "
+                                             "in the background (model: see Settings)")
         toolbar = self.git.findChild(QToolBar)
         toolbar.insertAction(toolbar.actions()[0], self.commit_button)
         self.side.addTab(ask, "Ask")
@@ -842,18 +846,18 @@ class Cockpit(QMainWindow):
         QTimer.singleShot(100, terminal, lambda: terminal.pty.input("\r"))
 
     def ai_commit(self):
-        """Commit in the chat, or with the model of the settings in the background, on a fork of the chat: that keeps
-        its own model, and only the result is shown."""
-        model = self.settings.value("commit_model", "")
-        if not model:
-            self.send_command(COMMIT_PROMPT)
-            return
+        """Commit in the background, on a fork of the chat, which knows what the work was: the chat gets no prompt, and
+        only the result is shown. The fork runs on the chat's model unless the settings name one."""
         if not self.idle():
             return
         path = self.current
-        name = self.sessions[path]["name"]
-        argv = ["claude", "-p", COMMIT_PROMPT, "--resume", self.sessions[path]["id"], "--fork-session",
-                "--no-session-persistence", "--model", model, "--allowedTools", COMMIT_TOOLS]
+        name, session_id = self.sessions[path]["name"], self.sessions[path]["id"]
+        model = self.settings.value("commit_model", "")
+        argv = ["claude", "-p", COMMIT_PROMPT, "--no-session-persistence", "--allowedTools", COMMIT_TOOLS]
+        if has_transcript(session_id):  # nothing said yet: nothing to fork
+            argv += ["--resume", session_id, "--fork-session"]
+        if model:
+            argv += ["--model", model]
 
         def done(code, out):
             self.committing = False
@@ -863,7 +867,7 @@ class Cockpit(QMainWindow):
 
         self.committing = True
         self.update_command_buttons()
-        self.run(f"AI Commit with {model}", self.live(path).get("cwd", path), argv, done)
+        self.run(f"AI Commit with {model}" if model else "AI Commit", self.live(path).get("cwd", path), argv, done)
 
     def tabs_of(self, path):
         if path not in self.tabs:

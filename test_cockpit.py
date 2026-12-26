@@ -166,13 +166,11 @@ def test_commands_are_sent_only_to_an_idle_claude(two, monkeypatch):
     clear.click()
     assert sent == ["\x15/compact", "\r", "\x15/clear", "\r"]
 
-    sent.clear()
     assert window.git.findChild(cockpit.QToolBar).actions()[0] is window.commit_button
-    window.commit_button.trigger()
-    assert sent == ["\x15" + cockpit.COMMIT_PROMPT, "\r"]
 
 
-def test_ai_commit_with_another_model_leaves_the_chat_alone(two, monkeypatch):
+@pytest.mark.parametrize("model", ["", "haiku"])
+def test_ai_commit_leaves_the_chat_alone(two, monkeypatch, model):
     window, status = two
     sent, started, shown = [], [], []
     monkeypatch.setattr(window, "run", lambda title, cwd, argv, then: started.append((cwd, argv, then)))
@@ -183,14 +181,15 @@ def test_ai_commit_with_another_model_leaves_the_chat_alone(two, monkeypatch):
     window.current = "/tmp/a"
     status["/tmp/a"] = "idle"
     window.refresh()
-    window.settings.setValue("commit_model", "haiku")
+    window.settings.setValue("commit_model", model)
+    monkeypatch.setattr(cockpit, "has_transcript", lambda session_id: True)
 
     window.commit_button.trigger()
     window.refresh()
     assert not window.commit_button.isEnabled()  # until it is done
     (cwd, argv, then), = started
     assert cwd == "/tmp/a" and argv[:3] == ["claude", "-p", cockpit.COMMIT_PROMPT]
-    assert argv[argv.index("--model") + 1] == "haiku" and "--fork-session" in argv
+    assert (argv[argv.index("--model") + 1] if "--model" in argv else "") == model and "--fork-session" in argv
     assert not sent and window.tabs_of("/tmp/a").count() == 1
 
     then(0, "Committed abc123")
