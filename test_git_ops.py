@@ -1,8 +1,11 @@
 import subprocess
 
+import pytest
+
 from git_ops import (EMPTY_TREE, ai_input, change_marks, checkout_state, commit_message, difftool_command, edit_check,
                      graph_rows, main_checkout, parse_log, parse_name_status, parse_refs, reword, side_by_side, discard,
-                     push_args, rebase_targets, rebasing, split_status, stage, stash_apply, stash_drop, stashes, unstage)
+                     push_args, rebase_targets, rebasing, split_status, stage, stash_apply, stash_drop, stash_push,
+                     stashes, unstage)
 
 DIFF = """diff --git a/f.txt b/f.txt
 index 1..2 100644
@@ -254,6 +257,40 @@ def test_discard(tmp_path):
     assert g("status", "--porcelain") == ""
     assert (tmp_path / "a").read_text() == "old\n" and (tmp_path / "c").exists()
     assert not (tmp_path / "c2").exists() and not (tmp_path / "added").exists()
+
+
+@pytest.mark.parametrize("picked", [["edited"], ["moved"], ["removed"], ["deleted"], ["added"], ["[ab]"],
+                                    ["edited", "moved", "removed", "deleted", "added", "[ab]"]])
+def test_stash_push_takes_only_the_picked_files(tmp_path, picked):
+    g = make_repo(tmp_path)
+    repo = str(tmp_path)
+    for name in ("edited", "old", "removed", "deleted", "a"):
+        (tmp_path / name).write_text(name)
+    g("add", "edited", "old", "removed", "deleted", "a")
+    g("commit", "-qm", "files")
+    (tmp_path / "edited").write_text("staged")
+    g("add", "edited")
+    (tmp_path / "edited").write_text("unstaged")
+    g("mv", "old", "moved")
+    g("rm", "-q", "removed")
+    (tmp_path / "deleted").unlink()
+    (tmp_path / "added").write_text("x")
+    g("add", "added")
+    (tmp_path / "[ab]").write_text("untracked")
+    (tmp_path / "a").write_text("matches the glob [ab]")
+
+    def split():
+        return split_status(parse_name_status(g("status", "--porcelain=v1", "-z", "-uall"), porcelain=True))
+
+    staged, unstaged = split()
+    stash_push(repo, [f for f in staged + unstaged if f[1] in picked])
+    left = {f[1] for part in split() for f in part}
+    assert left == {"edited", "moved", "removed", "deleted", "added", "[ab]", "a"} - set(picked)
+    assert len(stashes(repo)) == 1
+    stash_apply(repo, stashes(repo)[0]["sha"])  # everything comes back
+    assert {f[1] for part in split() for f in part} >= {"edited", "moved", "removed", "deleted", "added", "[ab]"}
+    assert not any((tmp_path / name).exists() for name in ("old", "removed", "deleted"))
+    assert (tmp_path / "edited").read_text() == "unstaged" and (tmp_path / "moved").read_text() == "old"
 
 
 def test_stashes_list_apply_and_drop(tmp_path):

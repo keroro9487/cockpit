@@ -16,7 +16,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QHB
 from git_ops import (LOG_DATE, LOG_FORMAT, ai_input, change_marks, checkout_state, commit_message,
                      default_remote_branch, diff_revs, difftool_command, discard, edit_check, git, graph_rows,
                      in_progress, is_ancestor, parse_log, parse_name_status, parse_refs, push_args, rebase_targets,
-                     rebasing, reword, side_by_side, split_status, stage, stash_apply, stash_drop, stashes, unstage)
+                     rebasing, reword, side_by_side, split_status, stage, stash_apply, stash_drop, stash_push, stashes,
+                     unstage)
 
 AI_TOOL = "claude"
 # No tools, hooks or settings: the diff is untrusted input
@@ -322,6 +323,10 @@ class GitPanel(QMainWindow):
                                           "Discard…", toolTip="Throw away the changes of the selected files",
                                           clicked=self.discard_selected)
         buttons.addWidget(self.discard_button)
+        self.stash_button = QPushButton(QIcon.fromTheme("document-save-as", style.standardIcon(QStyle.SP_DriveHDIcon)),
+                                        "Stash", toolTip="Stash the changes of the selected files, staged and not",
+                                        clicked=self.stash_selected)
+        buttons.addWidget(self.stash_button)
         buttons.addStretch()
         files_lay.addLayout(buttons)
         files_lay.addWidget(self.files)
@@ -698,9 +703,10 @@ class GitPanel(QMainWindow):
             action.setEnabled(bool(files))
             action.triggered.connect(lambda _=False, run=run, files=files: self.change_index(run, files))
         menu.addSeparator()
-        action = menu.addAction("Discard…")
-        action.setEnabled(bool(self.selected("staged") or self.selected("unstaged")))
-        action.triggered.connect(self.discard_selected)
+        for title, run in (("Discard…", self.discard_selected), ("Stash", self.stash_selected)):
+            action = menu.addAction(title)
+            action.setEnabled(bool(self.selected("staged") or self.selected("unstaged")))
+            action.triggered.connect(run)
         menu.exec(self.files.viewport().mapToGlobal(pos))
 
     def selected(self, area):
@@ -711,8 +717,8 @@ class GitPanel(QMainWindow):
     def update_index_buttons(self):
         for button, area in self.index_buttons:
             button.setEnabled(self.commit is None and bool(self.selected(area)))
-        self.discard_button.setEnabled(self.commit is None
-                                       and bool(self.selected("staged") or self.selected("unstaged")))
+        for button in (self.discard_button, self.stash_button):
+            button.setEnabled(self.commit is None and bool(self.selected("staged") or self.selected("unstaged")))
 
     def discard_selected(self):
         staged, unstaged = self.selected("staged"), self.selected("unstaged")
@@ -731,6 +737,11 @@ class GitPanel(QMainWindow):
         box.exec()
         if box.clickedButton() is confirm:
             self.change_index(lambda repo, _: discard(repo, staged, unstaged), None)
+
+    def stash_selected(self):
+        files = self.selected("staged") + self.selected("unstaged")
+        if files:
+            self.change_index(stash_push, files)
 
     def change_index(self, run, what):
         try:

@@ -253,6 +253,17 @@ def discard(repo, staged, unstaged):
         git_run(repo, "--literal-pathspecs", "clean", "-f", "-d", "-q", "--", *untracked)
 
 
+def stash_push(repo, files):
+    """Stash the changes, staged and not, of the files in the (status, path, old) entries, untracked ones too."""
+    paths = dict.fromkeys(p for _, path, old in files for p in (path, old) if p)
+    # stash rejects a path that is not in the index (a staged delete, the old name of a rename): unstage those first
+    indexed = set(git_run(repo, "--literal-pathspecs", "ls-files", "-z", "--", *paths).split("\0"))
+    gone = [p for p in paths if p not in indexed]
+    if gone:
+        git_run(repo, "--literal-pathspecs", "reset", "-q", "--", *gone)
+    git_run(repo, "--literal-pathspecs", "stash", "push", "-q", "-u", "--", *paths)
+
+
 def stashes(repo):
     """The stashes of repo, newest first, as parse_log() dicts: "parent" is the commit the stash was made on. The
     one at index i is stash@{i}."""
