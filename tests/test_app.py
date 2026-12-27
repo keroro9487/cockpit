@@ -653,3 +653,34 @@ def test_unfinished_work_without_a_session_is_listed_and_shown(app, monkeypatch,
 
     dialog = main_window.UnfinishedDialog(window, [(*row, window.session_at(row[1])) for row in rows])
     assert dialog.choice()[2] == "parked"  # without a session first
+
+
+def test_clean_up_removes_only_the_ticked_sessions(app, monkeypatch, tmp_path):
+    def git(path, *args):
+        subprocess.run(["git", "-C", str(path), "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True,
+                       capture_output=True)
+
+    clean, dirty, gone = (str(tmp_path / name) for name in ("clean", "dirty", "gone"))
+    for path in (clean, dirty):
+        os.mkdir(path)
+        git(path, "init")
+        git(path, "commit", "--allow-empty", "-m", "a")
+    (tmp_path / "dirty" / "new").write_text("x")
+    assert main_window.unneeded(clean) == ("nothing uncommitted or unpushed", False)
+    assert main_window.unneeded(dirty) is None
+    assert main_window.unneeded(gone) == ("the folder is gone", True)
+
+    window = main_window.Cockpit()
+    window.sessions = {path: {"id": path, "name": os.path.basename(path)} for path in (clean, dirty, gone)}
+    window.refresh()
+    seen = []
+
+    def confirm(dialog):
+        seen.append(dialog.choice())
+        return main_window.QDialog.Accepted
+
+    monkeypatch.setattr(main_window.CleanUpDialog, "exec", confirm)
+    window.clean_up()
+    wait_for(app, lambda: seen)
+    assert seen == [[gone]]
+    assert list(window.sessions) == [clean, dirty]

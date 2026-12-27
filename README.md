@@ -41,6 +41,9 @@ cd cockpit
 - **Unfinished work** in the toolbar lists the uncommitted and unpushed work of every repository used here, also
   what no session shows. It looks when you open it. **Show** opens a worktree in the git pane without
   starting Claude. Repositories never used in the app are not looked at, nor are stashes.
+- **Clean up sessions** in the toolbar lists the sessions that look done with: folder gone, remote branch deleted or
+  merged (ticked), or nothing uncommitted or unpushed (not ticked). It removes the ticked ones from the list and keeps
+  their worktrees and branches.
 - **Save** has Claude write a handoff note for the worktree: what is done, what remains, decisions and pitfalls.
   **Restore** has a later conversation read it, check it against git and wait for your go-ahead. The note is in
   `~/.local/state/worktree_cockpit/handoff/`, outside the repository; Claude may ask for permission to use it.

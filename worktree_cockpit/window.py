@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, 
 
 from worktree_cockpit import crash
 from worktree_cockpit.cli import new as cli_new
-from worktree_cockpit.git.ops import main_checkout, unfinished
+from worktree_cockpit.git.ops import main_checkout, unfinished, unneeded
 from worktree_cockpit.git.pane import DiffView, GitPanel
 from worktree_cockpit.sessions import (ASK_DIR, COMMIT_PROMPT, COMMIT_TOOLS, RESTORE_PROMPT, SAVE_PROMPT, age_label,
                       branch_of, checkout_for, checkout_of, claude_argv, handoff_path, has_transcript, session_color,
@@ -24,7 +24,7 @@ from worktree_cockpit.terminal.terminal import DEFAULT_FONT, Terminal
 from worktree_cockpit.widgets import theme
 from worktree_cockpit.widgets.background import Background
 from worktree_cockpit.widgets.cards import Header, SessionDelegate
-from worktree_cockpit.widgets.dialogs import SettingsDialog, SuggestionDialog, UnfinishedDialog
+from worktree_cockpit.widgets.dialogs import CleanUpDialog, SettingsDialog, SuggestionDialog, UnfinishedDialog
 from worktree_cockpit.widgets.icons import (clear_icon, commit_icon, compact_icon, restore_icon, save_icon,
                                             terminal_icon)
 from worktree_cockpit.widgets.session_form import SessionForm
@@ -53,6 +53,7 @@ class Cockpit(QMainWindow):
         self.ask_id = self.settings.value("ask", "") or str(uuid.uuid4())
         self.asking = False  # a suggested session is on screen
         self.finder = Background(self)  # looks for unfinished work when the list is asked for
+        self.cleaner = Background(self)  # looks for sessions that are done with
         Terminal.font_choice = (self.settings.value("font_family", DEFAULT_FONT),
                                 int(self.settings.value("font_size", 16)))
         family, size = Terminal.font_choice
@@ -146,6 +147,9 @@ class Cockpit(QMainWindow):
         unfinished_action = toolbar.addAction("Unfinished work")
         unfinished_action.setToolTip("Uncommitted or unpushed work in any repository used here")
         unfinished_action.triggered.connect(self.show_unfinished)
+        clean_action = toolbar.addAction("Clean up sessions")
+        clean_action.setToolTip("Find the sessions that are done with and remove them from the list")
+        clean_action.triggered.connect(self.clean_up)
         self.addToolBar(toolbar)
         self.setContextMenuPolicy(Qt.NoContextMenu)  # a right click could hide the toolbar for good
 
@@ -254,6 +258,27 @@ class Cockpit(QMainWindow):
         if path != repo:  # the form takes a branch for a worktree; the repository folder is the one without
             self.form.branch.setCurrentText(branch)
 
+    # ------------------------------------------------------------ clean up
+
+    def working(self, path):
+        """Whether that session's Claude is in the middle of something."""
+        return (self.live(path) or {}).get("status") in ("busy", "waiting")
+
+    def clean_up(self):
+        def show(found):
+            rows = [(path, self.sessions[path]["name"], *why) for path, why in found
+                    if why and path in self.sessions and not self.working(path)]
+            dialog = CleanUpDialog(self, rows)
+            if dialog.exec() == QDialog.Accepted:
+                for path in dialog.choice():
+                    # it may have gone, or been given work, while the dialog was open
+                    if path in self.sessions and not self.working(path):
+                        self.remove(path)
+
+        self.statusBar().showMessage("Checking the sessions…", 3000)
+        paths = list(self.sessions)
+        self.cleaner.run(lambda: [(path, unneeded(path)) for path in paths], show)
+
     def on_listed(self, code, _status):
         try:
             self.others = json.loads(bytes(self.lister.readAllStandardOutput()))
@@ -355,10 +380,12 @@ class Cockpit(QMainWindow):
         for i in reversed(range(self.list.count())):
             if self.list.item(i).data(Qt.UserRole) == path:
                 self.list.takeItem(i)
-        self.list.setCurrentItem(None)
+        if path == self.current:  # else the one on screen stays
+            self.list.setCurrentItem(None)
         self.list.blockSignals(False)
         self.update_new_button()
-        self.show_session(None)
+        if path == self.current:
+            self.show_session(None)
 
     # ------------------------------------------------------------ selected session
 

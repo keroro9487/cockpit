@@ -90,6 +90,31 @@ def unfinished(repos):
     return result
 
 
+def unneeded(path):
+    """Why a session in that folder looks done with, as (reason, sure), None while it has work only on this machine.
+    Not sure: nothing would be lost, but the work may go on."""
+    if not os.path.isdir(path):
+        return "the folder is gone", True
+    try:
+        if git_run(path, "--no-optional-locks", "status", "--porcelain", "-uall"):
+            return None
+    except RuntimeError:
+        return "not a git checkout", False
+    branch = git(path, "symbolic-ref", "-q", "--short", "HEAD").strip()
+    upstream, _, track = git(path, "for-each-ref", "--format=%(upstream:short)%09%(upstream:track)",
+                             f"refs/heads/{branch}").strip().partition("\t")
+    # before the count: a squash merge leaves commits that are on no remote
+    if branch and track == "[gone]":
+        return "the remote branch was deleted", True
+    if git(path, "remote").strip() and int(git(path, "rev-list", "--count", "HEAD", "--not", "--remotes").strip() or 0):
+        return None
+    default = git(path, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD").strip()
+    # only a branch that was pushed: a new one with no commits yet is in the default branch too
+    if upstream and default and upstream != default and is_ancestor(path, "HEAD", default):
+        return f"merged into {default}", True
+    return "nothing uncommitted or unpushed", False
+
+
 def parse_log(text):
     commits = []
     for rec in text.split("\x1e"):

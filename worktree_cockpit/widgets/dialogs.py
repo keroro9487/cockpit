@@ -1,4 +1,4 @@
-"""The dialogs: a suggested session, the unfinished work, and the settings."""
+"""The dialogs: a suggested session, the unfinished work, the clean-up, and the settings."""
 import os
 
 from PySide6.QtCore import Qt
@@ -80,6 +80,39 @@ class UnfinishedDialog(QDialog):
         """The selected row, None if there is none."""
         item = self.tree.currentItem()
         return item and item.data(0, Qt.UserRole)
+
+
+class CleanUpDialog(QDialog):
+    """The sessions that look done with, ticked where that is sure. rows: (path, name, reason, sure)."""
+
+    def __init__(self, parent, rows):
+        super().__init__(parent)
+        self.setWindowTitle("Clean up sessions")
+        self.resize(700, 400)
+        self.tree = QTreeWidget(rootIsDecorated=False)
+        self.tree.setHeaderLabels(["Session", "Why"])
+        for path, name, reason, sure in sorted(rows, key=lambda row: not row[3]):
+            item = QTreeWidgetItem([name, reason])
+            item.setData(0, Qt.UserRole, path)
+            item.setToolTip(0, path)
+            item.setCheckState(0, Qt.Checked if sure else Qt.Unchecked)
+            self.tree.addTopLevelItem(item)
+        for column in range(self.tree.columnCount()):
+            self.tree.resizeColumnToContents(column)
+        buttons = QDialogButtonBox(QDialogButtonBox.Cancel if rows else QDialogButtonBox.Close)
+        buttons.rejected.connect(self.reject)
+        if rows:
+            buttons.addButton("Remove from list", QDialogButtonBox.AcceptRole).clicked.connect(self.accept)
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel("Remove the ticked sessions from the list. Their worktrees and branches are kept."
+                             if rows else "Every session still has work."))
+        lay.addWidget(self.tree)
+        lay.addWidget(buttons)
+
+    def choice(self):
+        """The worktrees of the ticked sessions."""
+        items = map(self.tree.topLevelItem, range(self.tree.topLevelItemCount()))
+        return [item.data(0, Qt.UserRole) for item in items if item.checkState(0) == Qt.Checked]
 
 
 class PathEdit(QWidget):
