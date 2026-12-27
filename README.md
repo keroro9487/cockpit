@@ -41,6 +41,9 @@ cd cockpit
 - **Unfinished work** in the toolbar lists the uncommitted and unpushed work of every repository used here, also
   what no session shows. It looks when you open it. **Show** opens a worktree in the git pane without
   starting Claude. Repositories never used in the app are not looked at, nor are stashes.
+- **Save** has Claude write a handoff note for the worktree: what is done, what remains, decisions and pitfalls.
+  **Restore** has a later conversation read it, check it against git and wait for your go-ahead. The note is in
+  `~/.local/state/worktree_cockpit/handoff/`, outside the repository; Claude may ask for permission to use it.
 - **Terminal** opens a shell (PowerShell on Windows) in the session's worktree.
 - Closing the app stops Claude. Picking the session again resumes the conversation, and the app opens on the session
   you were on last. **Restart** in the toolbar does both, to pick up a new version of the app.

@@ -17,14 +17,16 @@ from worktree_cockpit import crash
 from worktree_cockpit.cli import new as cli_new
 from worktree_cockpit.git.ops import main_checkout, unfinished
 from worktree_cockpit.git.pane import DiffView, GitPanel
-from worktree_cockpit.sessions import (ASK_DIR, COMMIT_PROMPT, COMMIT_TOOLS, age_label, branch_of, checkout_for, checkout_of,
-                      claude_argv, has_transcript, session_color, shell_argv, status_label, worktree_command)
+from worktree_cockpit.sessions import (ASK_DIR, COMMIT_PROMPT, COMMIT_TOOLS, RESTORE_PROMPT, SAVE_PROMPT, age_label,
+                      branch_of, checkout_for, checkout_of, claude_argv, handoff_path, has_transcript, session_color,
+                      shell_argv, status_label, worktree_command)
 from worktree_cockpit.terminal.terminal import DEFAULT_FONT, Terminal
 from worktree_cockpit.widgets import theme
 from worktree_cockpit.widgets.background import Background
 from worktree_cockpit.widgets.cards import Header, SessionDelegate
 from worktree_cockpit.widgets.dialogs import SettingsDialog, SuggestionDialog, UnfinishedDialog
-from worktree_cockpit.widgets.icons import clear_icon, commit_icon, compact_icon, terminal_icon
+from worktree_cockpit.widgets.icons import (clear_icon, commit_icon, compact_icon, restore_icon, save_icon,
+                                            terminal_icon)
 from worktree_cockpit.widgets.session_form import SessionForm
 from worktree_cockpit.widgets.todo import TodoPanel
 
@@ -103,9 +105,15 @@ class Cockpit(QMainWindow):
             for command, icon, tip in (
                 ("/compact", compact_icon(), "/compact: summarize the conversation to free up context"),
                 ("/clear", clear_icon(), "/clear: start a new conversation (/resume brings this one back)"))]
+        self.save_button = QPushButton(
+            save_icon(), "Save", enabled=False, clicked=self.save_handoff,
+            toolTip="Have Claude write what is done and what remains to a note for this worktree")
+        self.restore_button = QPushButton(
+            restore_icon(), "Restore", enabled=False, clicked=self.restore_handoff,
+            toolTip="Have Claude read this worktree's saved note, to continue from it")
         row = QHBoxLayout()
         row.addWidget(self.header, 1)
-        for button in self.command_buttons:
+        for button in (self.save_button, self.restore_button, *self.command_buttons):
             row.addWidget(button)
         row.addWidget(self.shell_button)
         lay.addLayout(row)
@@ -182,6 +190,8 @@ class Cockpit(QMainWindow):
         self.shell_button.setIcon(terminal_icon())
         for button, icon in zip(self.command_buttons, (compact_icon, clear_icon)):
             button.setIcon(icon())
+        self.save_button.setIcon(save_icon())
+        self.restore_button.setIcon(restore_icon())
         self.commit_button.setIcon(commit_icon())
         self.refresh()  # the session rows
         self.todos.restyle()
@@ -413,6 +423,9 @@ class Cockpit(QMainWindow):
     def update_command_buttons(self):
         for button in self.command_buttons:
             button.setEnabled(self.idle())
+        ready = self.current in self.sessions and self.idle()
+        self.save_button.setEnabled(ready)
+        self.restore_button.setEnabled(ready and os.path.isfile(handoff_path(self.current)))
         self.commit_button.setEnabled(self.current in self.sessions and self.idle() and not self.committing)
 
     def send_command(self, command):
@@ -424,6 +437,14 @@ class Cockpit(QMainWindow):
         terminal.pty.input("\x15" + command)  # Ctrl+U first: whatever is half typed would join the command
         # Enter on its own: in one burst with the text, Claude takes it for a pasted newline
         QTimer.singleShot(100, terminal, lambda: terminal.pty.input("\r"))
+
+    def save_handoff(self):
+        path = handoff_path(self.current)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        self.send_command(SAVE_PROMPT.format(path=path.replace("\\", "/")))
+
+    def restore_handoff(self):
+        self.send_command(RESTORE_PROMPT.format(path=handoff_path(self.current).replace("\\", "/")))
 
     def ai_commit(self):
         """Commit in the background, on a fork of the chat, which knows what the work was: the chat gets no prompt, and
