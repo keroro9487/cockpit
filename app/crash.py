@@ -32,13 +32,13 @@ def tell(message):
     """A message box that needs no Qt, which may be what failed to load."""
     if sys.platform == "win32":
         import ctypes
-        ctypes.windll.user32.MessageBoxW(None, message, "Claude Cockpit", 0x10)  # error icon
+        ctypes.windll.user32.MessageBoxW(None, message, "Worktree Cockpit", 0x10)  # error icon
 
 
 def on_error(kind, error, trace):
     record(kind, error, trace)
     if not started:
-        tell(f"Claude Cockpit could not start:\n\n{kind.__name__}: {error}\n\nDetails: {log_path()}")
+        tell(f"Worktree Cockpit could not start:\n\n{kind.__name__}: {error}\n\nDetails: {log_path()}")
 
 
 def install():

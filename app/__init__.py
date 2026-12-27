@@ -1,1 +1,1 @@
-"""Claude Cockpit."""
+"""Worktree Cockpit."""

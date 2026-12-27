@@ -1,4 +1,4 @@
-"""Claude Cockpit: several Claude Code sessions side by side, each with its git worktree."""
+"""Worktree Cockpit: several Claude Code sessions side by side, each with its git worktree."""
 import glob
 import json
 import os
@@ -34,9 +34,9 @@ POLL_MS = 2000
 class Cockpit(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Claude Cockpit")
+        self.setWindowTitle("Worktree Cockpit")
         self.resize(1900, 1050)
-        self.settings = QSettings("claude_cockpit", "cockpit")
+        self.settings = QSettings("worktree_cockpit", "cockpit")
         # worktree -> {"id": conversation, "name"}; one session per worktree, kept across restarts
         self.sessions = json.loads(self.settings.value("sessions", "{}"))
         self.others = []  # `claude agents --json`: every running Claude, ours among them
@@ -660,9 +660,19 @@ class Cockpit(QMainWindow):
         super().closeEvent(event)
 
 
+def carry_over_settings():
+    """Copy the settings saved under the app's old name, once."""
+    new = QSettings("worktree_cockpit", "cockpit")
+    if not new.allKeys():
+        old = QSettings("claude_cockpit", "cockpit")
+        for key in old.allKeys():
+            new.setValue(key, old.value(key))
+
+
 def main():
     app = QApplication(sys.argv)
-    theme.apply(app, QSettings("claude_cockpit", "cockpit").value("theme", theme.DEFAULT))
+    carry_over_settings()
+    theme.apply(app, QSettings("worktree_cockpit", "cockpit").value("theme", theme.DEFAULT))
     signal.signal(signal.SIGINT, lambda *_: app.quit())
     QTimer(app, interval=200, timeout=lambda: None).start()
     window = Cockpit()

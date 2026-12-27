@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run by a Claude session to suggest a new session; Claude Cockpit shows it for the user to confirm."""
+"""Run by a Claude session to suggest a new session; Worktree Cockpit shows it for the user to confirm."""
 import argparse
 import json
 import os
@@ -7,9 +7,17 @@ import subprocess
 import sys
 import time
 
-STATE = os.path.expanduser("~/.local/state/claude_cockpit")
+
+
+def folder(base):
+    """The app's folder under base: the one under its old name while that has not been moved."""
+    new, old = (os.path.expanduser(f"{base}/{name}") for name in ("worktree_cockpit", "claude_cockpit"))
+    return old if os.path.isdir(old) and not os.path.exists(new) else new
+
+
+STATE = folder("~/.local/state")
 REQUESTS = os.path.join(STATE, "requests")
-NOTES = os.path.expanduser("~/.config/claude_cockpit/repos.md")  # which repo covers what
+NOTES = os.path.join(folder("~/.config"), "repos.md")  # which repo covers what
 
 
 def known_repos():
@@ -53,7 +61,7 @@ def main(argv=None):
         # one line: the dialog shows exactly what will be sent
         json.dump({"repo": repo, "branch": args.branch, "prompt": " ".join(args.prompt.split())}, f)
     os.replace(path + ".tmp", path)
-    print("Sent to Claude Cockpit. The user confirms or changes it there; nothing is created before that.")
+    print("Sent to Worktree Cockpit. The user confirms or changes it there; nothing is created before that.")
 
 
 if __name__ == "__main__":

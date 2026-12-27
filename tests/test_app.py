@@ -10,7 +10,7 @@ from PySide6.QtGui import QAction
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialogButtonBox, QStyleOptionViewItem
 
-from app import crash, sessions
+from app import crash, rename, sessions
 from app import window as main_window
 from app.cli import new as cli_new
 from app.cli import todo as cli_todo
@@ -298,7 +298,7 @@ def test_suggested_session_is_shown_once_and_starts_on_ok(app, monkeypatch, tmp_
     monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
     started, shown = [], []
     monkeypatch.setattr(main_window.Cockpit, "select", lambda self, path, prompt="": started.append((path, prompt)))
-    main_window.QSettings("claude_cockpit", "cockpit").setValue("repos", [repo])
+    main_window.QSettings("worktree_cockpit", "cockpit").setValue("repos", [repo])
     window = main_window.Cockpit()
 
     cli_new.main(["--list"])
@@ -533,7 +533,7 @@ def test_theme_is_previewed_kept_on_ok_and_restored_on_cancel(app, monkeypatch):
 
 def test_last_session_is_reopened(app, monkeypatch, tmp_path):
     monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
-    settings = main_window.QSettings("claude_cockpit", "cockpit")
+    settings = main_window.QSettings("worktree_cockpit", "cockpit")
     path = str(tmp_path)
     settings.setValue("sessions", main_window.json.dumps({path: {"id": "1", "name": "a"}}))
     settings.sync()
@@ -566,3 +566,28 @@ def test_path_settings_are_kept_and_applied(app, monkeypatch, tmp_path):
     window.edit_settings()
     assert window.git.diff_tool == "code --wait --diff"
     assert main_window.Cockpit().git.diff_tool == "code --wait --diff"
+
+
+def test_settings_saved_under_the_old_name_are_carried_over_once(app):
+    old = main_window.QSettings("claude_cockpit", "cockpit")
+    old.setValue("sessions", '{"a": 1}')
+    old.sync()
+    main_window.carry_over_settings()
+    new = main_window.QSettings("worktree_cockpit", "cockpit")
+    assert new.value("sessions") == '{"a": 1}'
+    new.setValue("sessions", "{}")
+    new.sync()
+    main_window.carry_over_settings()
+    assert main_window.QSettings("worktree_cockpit", "cockpit").value("sessions") == "{}"
+
+
+def test_folders_saved_under_the_old_name_are_moved(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    old = tmp_path / ".local/state/claude_cockpit"
+    old.mkdir(parents=True)
+    (old / "todos.json").write_text("[]")
+    assert cli_new.folder("~/.local/state").endswith("claude_cockpit")  # an app not restarted yet still uses it
+    rename.move()
+    assert cli_new.folder("~/.local/state").endswith("worktree_cockpit")
+    assert (tmp_path / ".local/state/worktree_cockpit/todos.json").read_text() == "[]" and not old.exists()

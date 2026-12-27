@@ -1,5 +1,5 @@
 @echo off
-rem Creates .venv and installs everything Claude Cockpit needs.
+rem Creates .venv and installs everything Worktree Cockpit needs.
 cd /d "%~dp0"
 if not exist .venv (
     where py >nul 2>nul && (py -3 -m venv .venv) || (python -m venv .venv)

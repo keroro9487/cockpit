@@ -1,4 +1,4 @@
-# Claude Cockpit
+# Worktree Cockpit
 
 One desktop window that runs several Claude Code sessions side by side, each in its own git worktree.
 Left: sessions and a shared to-do list. Center: the selected session's Claude, plus shell tabs.
@@ -43,7 +43,7 @@ cd cockpit
   you were on last. **Restart** in the toolbar does both, to pick up a new version of the app.
 - Alt+Up / Down switch sessions, Alt+Left / Right switch tabs, Alt+J jumps to the next session that needs you.
 - Ctrl+Shift+C / V copy and paste.
-- Errors are logged to `~/.local/state/claude_cockpit/cockpit.log`.
+- Errors are logged to `~/.local/state/worktree_cockpit/cockpit.log`.
 
 ## Settings
 
@@ -52,7 +52,7 @@ cd cockpit
 | Section | Setting | Empty means |
 |---|---|---|
 | Folders | Create worktrees in | asked for when the first worktree is made |
-| Folders | Run Ask tab in | `claude_cockpit/ask` in the platform's application data folder |
+| Folders | Run Ask tab in | `worktree_cockpit/ask` in the platform's application data folder |
 | Git | Diff tool | git's `diff.tool`, else [Meld](https://meldmerge.org) |
 
 The diff tool is for double-clicking a file in the git pane. It is a command that takes two files, such as
@@ -64,7 +64,7 @@ light one there with `/theme`.
 
 ## Optional setup
 
-- `~/.config/claude_cockpit/repos.md`: notes on which repository covers what, read by Claude when you ask it
+- `~/.config/worktree_cockpit/repos.md`: notes on which repository covers what, read by Claude when you ask it
   to start a task. A branch naming rule can go there too.
 - `app/instructions.md` is appended to every session's system prompt; edit it to fit your workflow.
 

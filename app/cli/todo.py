@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The to-do list shown in Claude Cockpit. The app and the Claude sessions both change it through here."""
+"""The to-do list shown in Worktree Cockpit. The app and the Claude sessions both change it through here."""
 import argparse
 import contextlib
 import json

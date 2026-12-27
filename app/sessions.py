@@ -14,8 +14,9 @@ from app.widgets import theme
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # where the side chat runs, unless the settings say otherwise: in the platform's folder for application data
-ASK_DIR = os.path.normpath(os.path.join(QStandardPaths.writableLocation(QStandardPaths.GenericDataLocation),
-                                        "claude_cockpit", "ask"))
+# (one made under the app's old name stays: Claude files the conversation under the folder's path)
+ASK_DIR = os.path.normpath(os.path.join(
+    cli_new.folder(QStandardPaths.writableLocation(QStandardPaths.GenericDataLocation)), "ask"))
 COMMIT_PROMPT = ("Commit the current work: stage only the files that belong to it (no unrelated, generated, "
                  "temporary or secret files), write a commit message that follows this repository's conventions, and "
                  "commit. Do not push. Then list what you committed and what you left out.")
