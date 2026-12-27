@@ -13,11 +13,13 @@ CHANGED = ("del", "add", "chg")  # the kinds of side_by_side() rows that differ
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 LOG_FORMAT = "%H%x1f%P%x1f%an%x1f%ad%x1f%D%x1f%s%x1e"
 LOG_DATE = "--date=format:%Y-%m-%d %H:%M"
+# without it each git would open a console window of its own, as the app has none
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # 0 outside Windows
 
 
 def git(repo, *args):
     """Run git in repo and return stdout; '' on failure (git diff --no-index exits 1 on difference)."""
-    r = subprocess.run(["git", "-C", repo, *args], capture_output=True)
+    r = subprocess.run(["git", "-C", repo, *args], capture_output=True, creationflags=NO_WINDOW)
     if r.returncode not in (0, 1):
         return ""
     return r.stdout.decode("utf-8", errors="replace")
@@ -25,7 +27,8 @@ def git(repo, *args):
 
 def git_run(repo, *args, stdin=None, env=None):
     """Run git and return stdout; raise RuntimeError with git's message on failure."""
-    r = subprocess.run(["git", "-C", repo, *args], input=stdin, capture_output=True, env={**os.environ, **(env or {})})
+    r = subprocess.run(["git", "-C", repo, *args], input=stdin, capture_output=True, env={**os.environ, **(env or {})},
+                       creationflags=NO_WINDOW)
     if r.returncode:
         raise RuntimeError((r.stderr or r.stdout).decode("utf-8", errors="replace").strip() or f"git {args[0]} failed")
     return r.stdout.decode("utf-8", errors="replace")
@@ -33,7 +36,7 @@ def git_run(repo, *args, stdin=None, env=None):
 
 def is_ancestor(repo, commit, of):
     return subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", commit, of],
-                          capture_output=True).returncode == 0
+                          capture_output=True, creationflags=NO_WINDOW).returncode == 0
 
 
 # ---------------------------------------------------------------- data
