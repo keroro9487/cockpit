@@ -74,9 +74,9 @@ class Header(QLabel):
         self.setText(f"{project}  ⎇ {branch}   —   {name}")  # what a screen reader gets
         self.update()
 
-    def clear_session(self):
+    def clear_session(self, text=""):
         self.session = None
-        self.setText(self.hint)
+        self.setText(text or self.hint)
 
     def paintEvent(self, event):
         if not self.session:

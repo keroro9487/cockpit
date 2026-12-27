@@ -131,10 +131,11 @@ def test_sessions_are_kept_and_nothing_runs_until_picked(app, monkeypatch, tmp_p
     first.save()
     first.settings.sync()
     window = main_window.Cockpit()
-    assert [window.list.item(i).text() for i in range(window.list.count())] == ["B\nb · closed", "A\na · closed"]
+    assert [window.list.item(i).text() for i in range(window.list.count())] == [
+        "Ask\nside chat · closed", "B\nb · closed", "A\na · closed"]
     assert window.current is None and not window.terminals
     window.remove("/tmp/b")
-    assert list(window.sessions) == ["/tmp/a"] and window.list.count() == 1
+    assert list(window.sessions) == ["/tmp/a"] and window.list.count() == 2
 
 
 def test_resume_only_a_conversation_that_exists(monkeypatch, tmp_path):
@@ -268,8 +269,9 @@ def test_ai_commit_leaves_the_chat_alone(two, monkeypatch, model):
 
 def test_keys_move_between_sessions(two):
     window, status = two
-    window.step_session(1)
-    assert window.current == "/tmp/a"
+    window.select("/tmp/a")
+    window.step_session(-1)
+    assert window.current == main_window.ASK
     window.step_session(-1)
     assert window.current == "/tmp/b"
     window.next_waiting()
@@ -284,12 +286,12 @@ def test_filter_hides_sessions_and_keys_skip_them(two):
     status["/tmp/b"] = "waiting"
     window.refresh()
     window.filter.setText("needs B")
-    assert [window.list.item(i).isHidden() for i in range(2)] == [True, False]
-    for step in (1, 1, -1):
+    assert [window.list.item(i).isHidden() for i in range(3)] == [False, True, False]
+    for step, current in ((1, main_window.ASK), (1, "/tmp/b"), (1, main_window.ASK), (-1, "/tmp/b")):
         window.step_session(step)
-        assert window.current == "/tmp/b"
+        assert window.current == current
     window.filter.clear()
-    window.step_session(1)
+    window.step_session(-1)
     assert window.current == "/tmp/a"
 
 
@@ -357,20 +359,23 @@ def test_side_chat_starts_on_click_and_is_resumed(app, monkeypatch, tmp_path):
             self.pty = type("P", (), {"exited": False, "pid": 7, "alt_key": type("S", (), {"connect": print})})
 
         def dispose(self):
-            pass
+            self.deleteLater()
 
     monkeypatch.setattr(main_window, "Terminal", Fake)
     window = main_window.Cockpit()
     assert not started
-    window.side.tabBarClicked.emit(1)
-    window.side.tabBarClicked.emit(1)
-    assert started == [(str(tmp_path / "ask"), window.ask_id)] and window.side.currentIndex() == 1
+    window.list.setCurrentRow(0)
+    window.list.itemClicked.emit(window.list.item(0))
+    assert started == [(str(tmp_path / "ask"), window.ask_id)]
+    assert window.git.isHidden() and window.header.text() == "Ask" and not window.commit_button.isEnabled()
     window.others = [{"pid": 7, "status": "busy"}]
     monkeypatch.setattr(main_window.QMessageBox, "question", lambda *a: main_window.QMessageBox.No)
     assert not window.close()
-    window.ask.pty.exited = True
-    window.open_ask()
+    window.terminals[main_window.ASK].pty.exited = True
+    window.list.itemClicked.emit(window.list.item(0))
     assert len(started) == 2
+    window.show_session(None)
+    assert not window.git.isHidden()
     window.settings.sync()
     assert main_window.Cockpit().ask_id == window.ask_id
 

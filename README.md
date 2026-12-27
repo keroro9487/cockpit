@@ -55,7 +55,7 @@ cd cockpit
 | Section | Setting | Empty means |
 |---|---|---|
 | Folders | Create worktrees in | asked for when the first worktree is made |
-| Folders | Run Ask tab in | `worktree_cockpit/ask` in the platform's application data folder |
+| Folders | Run Ask session in | `worktree_cockpit/ask` in the platform's application data folder |
 | Git | Diff tool | git's `diff.tool`, else [Meld](https://meldmerge.org) |
 
 The diff tool is for double-clicking a file in the git pane. It is a command that takes two files, such as

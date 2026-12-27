@@ -29,6 +29,7 @@ from worktree_cockpit.widgets.session_form import SessionForm
 from worktree_cockpit.widgets.todo import TodoPanel
 
 POLL_MS = 2000
+ASK = "ask"  # the key of the side chat's row, where a session's is its worktree (an absolute path)
 
 
 class Cockpit(QMainWindow):
@@ -47,7 +48,6 @@ class Cockpit(QMainWindow):
         self.follower = Background(self)
         self.followed = 0  # follow() calls that did not wait: what was asked for before the last one is out of date
         self.mains = {}  # checkout -> name of its repository, which does not change
-        self.ask = None  # Terminal of the side chat, the same for every session
         self.ask_id = self.settings.value("ask", "") or str(uuid.uuid4())
         self.asking = False  # a suggested session is on screen
         self.finder = Background(self)  # looks for unfinished work when the list is asked for
@@ -79,6 +79,10 @@ class Cockpit(QMainWindow):
         lay.addWidget(self.new_button)
         lay.addWidget(self.filter)
         lay.addWidget(self.list)
+        ask = QListWidgetItem()  # the first row, for good
+        ask.setData(Qt.UserRole, ASK)
+        ask.setToolTip("A chat beside the sessions, in no worktree")
+        self.list.addItem(ask)
         self.todos = TodoPanel()
         column = QSplitter(Qt.Vertical)
         column.addWidget(left)
@@ -112,11 +116,6 @@ class Cockpit(QMainWindow):
         self.git.set_repo(None)
         self.git.centralWidget().setEnabled(False)
 
-        ask = QWidget()
-        self.ask_layout = QVBoxLayout(ask)
-        self.ask_layout.setContentsMargins(0, 0, 0, 0)
-        self.side = QTabWidget()
-        self.side.addTab(self.git, "Git")
         self.committing = False  # in the background
         self.commit_button = QAction(commit_icon(), "AI Commit", self, enabled=False,
                                      triggered=self.ai_commit,
@@ -124,11 +123,9 @@ class Cockpit(QMainWindow):
                                              "in the background (model: see Settings)")
         toolbar = self.git.findChild(QToolBar)
         toolbar.insertAction(toolbar.actions()[0], self.commit_button)
-        self.side.addTab(ask, "Ask")
-        self.side.tabBarClicked.connect(lambda i: i == 1 and self.open_ask())
 
         split = QSplitter(Qt.Horizontal)
-        for widget in (column, center, self.side):
+        for widget in (column, center, self.git):
             split.addWidget(widget)
         split.setSizes([300, 950, 650])
         self.setCentralWidget(split)
@@ -253,7 +250,7 @@ class Cockpit(QMainWindow):
         except ValueError:
             self.statusBar().showMessage(f"claude agents failed ({code})")
             return
-        entry = next((e for e in self.others if self.ask and e.get("pid") == self.ask.pty.pid), {})
+        entry = self.live(ASK) or {}
         if entry.get("sessionId", self.ask_id) != self.ask_id:  # /clear or /resume
             self.ask_id = entry["sessionId"]
             self.settings.setValue("ask", self.ask_id)
@@ -269,7 +266,7 @@ class Cockpit(QMainWindow):
     def refresh(self):
         items = {self.list.item(i).data(Qt.UserRole): self.list.item(i) for i in range(self.list.count())}
         changed = False
-        for path, session in self.sessions.items():
+        for path, session in [(ASK, None), *self.sessions.items()]:
             item = items.get(path)
             if not item:  # new ones go to the end: rows never move under the mouse
                 item = QListWidgetItem()
@@ -277,13 +274,14 @@ class Cockpit(QMainWindow):
                 item.setToolTip(path)
                 self.list.addItem(item)
             entry = self.live(path)
-            if entry:  # /clear and /resume change the conversation, so remember the latest one
+            if entry and session:  # /clear and /resume change the conversation, so remember the latest one
                 latest = {"id": entry.get("sessionId", session["id"]), "name": entry.get("name") or session["name"]}
                 changed |= latest != session
                 session.update(latest)
             text, color = ("closed", theme.current.muted) if entry is None else status_label(entry)
             text += self.track(path, (entry or {}).get("status"))
-            item.setText(f"{session['name']}\n{os.path.basename(path)} · {text}")
+            name, folder = (session["name"], os.path.basename(path)) if session else ("Ask", "side chat")
+            item.setText(f"{name}\n{folder} · {text}")
             item.setForeground(QColor(color))
         self.apply_filter()  # names and states change
         self.update_new_button()
@@ -309,7 +307,7 @@ class Cockpit(QMainWindow):
         for i in range(self.list.count()):
             item = self.list.item(i)
             text = f"{item.text()} {item.data(Qt.UserRole)}".lower()
-            item.setHidden(not all(word in text for word in words))
+            item.setHidden(item.data(Qt.UserRole) != ASK and not all(word in text for word in words))
 
     def step_session(self, step):
         rows = [i for i in range(self.list.count()) if not self.list.item(i).isHidden()]
@@ -332,7 +330,7 @@ class Cockpit(QMainWindow):
 
     def session_menu(self, pos):
         item = self.list.itemAt(pos)
-        if not item:
+        if not item or item.data(Qt.UserRole) == ASK:
             return
         menu = QMenu(self)
         menu.addAction("Remove from list (stops its Claude, keeps the worktree)").triggered.connect(
@@ -358,15 +356,17 @@ class Cockpit(QMainWindow):
         self.show_session(item.data(Qt.UserRole) if item else None)
 
     def show_session(self, path, prompt=""):
-        """The one place that switches: terminal, header and git pane always change together."""
+        """The one place that switches: terminal, header and git pane always change together.
+        The side chat has no git pane."""
         self.current = path
         session = self.sessions.get(path)
         self.shell_button.setEnabled(bool(session) and os.path.isdir(path))
-        if session:
+        if session or path == ASK:
             self.settings.setValue("last", path)
+        self.git.setVisible(path != ASK)
         self.update_tab_keys()  # for no session, or one with tabs already
         self.update_command_buttons()
-        if not session:
+        if not session and path != ASK:
             self.stack.setCurrentIndex(0)
             self.header.clear_session()
             self.git.set_repo(None)
@@ -375,9 +375,11 @@ class Cockpit(QMainWindow):
         if terminal and terminal.pty.exited:  # /exit, or Claude stopped for another reason
             self.drop_terminal(path)
             terminal = None
-        if not terminal and os.path.isdir(path):
-            argv = claude_argv(session["id"], session["name"], prompt, self.settings.value("worktree_dir", ""))
-            terminal = self.terminals[path] = Terminal(path, argv)
+        folder = self.ask_folder() if path == ASK and not terminal else path
+        if not terminal and folder and os.path.isdir(folder):
+            conversation, name = (session["id"], session["name"]) if session else (self.ask_id, "ask")
+            argv = claude_argv(conversation, name, prompt, self.settings.value("worktree_dir", ""))
+            terminal = self.terminals[path] = Terminal(folder, argv)
             self.wire_keys(terminal)
             tabs = self.tabs_of(path)
             tabs.insertTab(0, terminal, "Claude")
@@ -392,12 +394,16 @@ class Cockpit(QMainWindow):
             self.stack.setCurrentIndex(0)
         self.update_tab_keys()
         self.update_command_buttons()  # its Claude may just have been started
-        self.follow(path)
+        if session:
+            self.follow(path)
+        else:
+            self.git.set_repo(None)
+            self.header.clear_session("Ask")
 
     def reopen(self):
         """Go back to the session that was shown last, which resumes its Claude."""
         path = self.settings.value("last", "")
-        if path in self.sessions and os.path.isdir(path):
+        if path == ASK or path in self.sessions and os.path.isdir(path):
             self.select(path)
 
     def idle(self):
@@ -407,7 +413,7 @@ class Cockpit(QMainWindow):
     def update_command_buttons(self):
         for button in self.command_buttons:
             button.setEnabled(self.idle())
-        self.commit_button.setEnabled(self.idle() and not self.committing)
+        self.commit_button.setEnabled(self.current in self.sessions and self.idle() and not self.committing)
 
     def send_command(self, command):
         if not self.idle():  # changed since the button was enabled
@@ -465,9 +471,9 @@ class Cockpit(QMainWindow):
             self.on_arrow(terminal, 1 if key == "ArrowRight" else -1)
 
     def on_arrow(self, terminal, step):
-        if terminal is not self.ask and self.tab_keys[0].isEnabled():
+        if self.tab_keys[0].isEnabled():
             self.step_tab(step)
-        else:  # a single tab, or the side chat: the program in the terminal gets the key after all
+        else:  # a single tab: the program in the terminal gets the key after all
             terminal.pty.input("\x1b[1;3C" if step > 0 else "\x1b[1;3D")
 
     def step_tab(self, step):
@@ -542,28 +548,19 @@ class Cockpit(QMainWindow):
 
     # ------------------------------------------------------------ side chat
 
-    def open_ask(self):
-        """Show the side chat, and start its Claude if it is not running."""
-        self.side.setCurrentIndex(1)
-        if self.ask and self.ask.pty.exited:
-            self.ask.dispose()
-            self.ask = None
-        if not self.ask:
-            folder = self.settings.value("ask_dir", "") or ASK_DIR
-            try:
-                os.makedirs(folder, exist_ok=True)
-            except OSError as e:
-                QMessageBox.warning(self, "Ask", f"Cannot use the Ask tab's folder:\n{e}")
-                return
-            if self.settings.value("ask_folder", "") != folder:  # Claude resumes only in the folder it started in
-                self.ask_id = str(uuid.uuid4())
-                self.settings.setValue("ask_folder", folder)
-            self.settings.setValue("ask", self.ask_id)
-            worktree_dir = self.settings.value("worktree_dir", "")
-            self.ask = Terminal(folder, claude_argv(self.ask_id, "ask", worktree_dir=worktree_dir))
-            self.wire_keys(self.ask)
-            self.ask_layout.addWidget(self.ask)
-        self.ask.setFocus()
+    def ask_folder(self):
+        """Where the side chat's Claude is about to start, None if that folder cannot be used."""
+        folder = self.settings.value("ask_dir", "") or ASK_DIR
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except OSError as e:
+            QMessageBox.warning(self, "Ask", f"Cannot use the Ask session's folder:\n{e}")
+            return None
+        if self.settings.value("ask_folder", "") != folder:  # Claude resumes only in the folder it started in
+            self.ask_id = str(uuid.uuid4())
+            self.settings.setValue("ask_folder", folder)
+        self.settings.setValue("ask", self.ask_id)
+        return folder
 
     # ------------------------------------------------------------ new session
 
@@ -685,11 +682,8 @@ class Cockpit(QMainWindow):
             QProcess.startDetached(sys.executable, [os.path.dirname(os.path.abspath(__file__)), *sys.argv[1:]])
 
     def closeEvent(self, event):
-        busy = [s["name"] for path, s in self.sessions.items()
-                if (self.live(path) or {}).get("status") in ("busy", "waiting")]
-        if any(self.ask and e.get("pid") == self.ask.pty.pid and e.get("status") in ("busy", "waiting")
-               for e in self.others):
-            busy.append("Ask")
+        names = {**{path: s["name"] for path, s in self.sessions.items()}, ASK: "Ask"}
+        busy = [name for path, name in names.items() if (self.live(path) or {}).get("status") in ("busy", "waiting")]
         if busy and QMessageBox.question(
                 self, "Quit", "Claude is not finished in:\n\n" + "\n".join(busy)
                 + "\n\nQuit and stop it?") != QMessageBox.Yes:
@@ -697,9 +691,6 @@ class Cockpit(QMainWindow):
             return
         for path in list(self.tabs):
             self.drop_tabs(path)  # stops Claude and the shells; the conversations are resumed next time
-        if self.ask:
-            self.ask.dispose()
-            self.ask = None
         super().closeEvent(event)
 
 

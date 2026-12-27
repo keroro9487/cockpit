@@ -158,7 +158,7 @@ class SettingsDialog(QDialog):
         sections = (("Appearance", (("Theme", self.theme), ("Code font", self.family), ("Terminal font size", self.size),
                                     ("Diff font size", self.diff_size))),
                     ("Folders", (("Create worktrees in", self.paths["worktree_dir"]),
-                                 ("Run Ask tab in", self.paths["ask_dir"]))),
+                                 ("Run Ask session in", self.paths["ask_dir"]))),
                     ("Git", (("Diff tool", self.paths["diff_tool"]), ("AI Commit model", self.commit_model))))
         lay = QVBoxLayout(self)
         forms = []
