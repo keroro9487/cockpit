@@ -32,8 +32,6 @@ class BranchBox(QComboBox):
 class SessionForm(QWidget):
     """Repository and branch of a new session."""
 
-    browse_from = ""  # the repositories folder of the settings
-
     def __init__(self, repos):
         super().__init__()
         self.repo = QComboBox(sizeAdjustPolicy=QComboBox.AdjustToMinimumContentsLengthWithIcon,
@@ -70,7 +68,7 @@ class SessionForm(QWidget):
         self.branch.load(self.repo.currentData())
 
     def browse(self):
-        folder = QFileDialog.getExistingDirectory(self, "Repository", self.browse_from or os.path.expanduser("~"))
+        folder = QFileDialog.getExistingDirectory(self, "Repository", os.path.expanduser("~"))
         repo = folder and main_checkout(folder)
         if repo:
             self.select_repo(os.path.normpath(repo))

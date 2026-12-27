@@ -1,3 +1,4 @@
+import glob
 import subprocess
 import time
 from types import SimpleNamespace
@@ -264,7 +265,7 @@ def test_suggested_session_is_shown_once_and_starts_on_ok(app, monkeypatch, tmp_
     monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
     started, shown = [], []
     monkeypatch.setattr(main_window.Cockpit, "select", lambda self, path, prompt="": started.append((path, prompt)))
-    main_window.QSettings("claude_cockpit", "cockpit").setValue("repos_dir", str(tmp_path / "work"))
+    main_window.QSettings("claude_cockpit", "cockpit").setValue("repos", [repo])
     window = main_window.Cockpit()
 
     cli_new.main(["--list"])
@@ -289,7 +290,7 @@ def test_bad_suggestion_is_refused(args):
     with pytest.raises(SystemExit) as refused:
         cli_new.main(args)
     assert refused.value.code
-    assert not cli_new.glob.glob(cli_new.REQUESTS + "/*")
+    assert not glob.glob(cli_new.REQUESTS + "/*")
 
 
 @pytest.mark.parametrize("answer, closes", [("No", False), ("Yes", True)])
@@ -464,19 +465,14 @@ def test_worktree_folder_is_asked_for_once(app, monkeypatch, tmp_path):
 
 
 def test_path_settings_are_kept_and_applied(app, monkeypatch, tmp_path):
-    repo = str(tmp_path / "repos/proj")
-    subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
     monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
     window = main_window.Cockpit()
-    assert window.form.repo.count() == 0 and cli_new.known_repos() == []
 
     def fill(dialog):
-        dialog.paths["repos_dir"].line.setText(str(tmp_path / "repos"))
         dialog.paths["diff_tool"].line.setText(" code --wait --diff ")
         return main_window.QDialog.Accepted
 
     monkeypatch.setattr(main_window.SettingsDialog, "exec", fill)
     window.edit_settings()
-    assert window.form.repo.itemData(0) == repo and cli_new.known_repos() == [repo]
     assert window.git.diff_tool == "code --wait --diff"
     assert main_window.Cockpit().git.diff_tool == "code --wait --diff"

@@ -45,12 +45,13 @@ cd cockpit
 
 ## Settings
 
-| Setting | Empty means |
-|---|---|
-| Worktree folder | asked for when the first worktree is made |
-| Repositories folder | only repositories opened with **Browse…** are listed; else its checkouts are listed too |
-| Side chat folder | `claude_cockpit/ask` in the platform's application data folder |
-| Diff tool | git's `diff.tool`, else [Meld](https://meldmerge.org) |
+**Appearance** has the terminals' font and size. **Git** has the diff tool and the model of AI Commit.
+
+| Section | Setting | Empty means |
+|---|---|---|
+| Folders | Create worktrees in | asked for when the first worktree is made |
+| Folders | Run Ask tab in | `claude_cockpit/ask` in the platform's application data folder |
+| Git | Diff tool | git's `diff.tool`, else [Meld](https://meldmerge.org) |
 
 The diff tool is for double-clicking a file in the git pane. It is a command that takes two files, such as
 `code --wait --diff`.

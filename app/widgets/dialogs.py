@@ -4,7 +4,7 @@ import os
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QFontInfo
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFontComboBox, QFormLayout,
-                               QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget)
+                               QGroupBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
 from app.sessions import ASK_DIR, COMMIT_MODELS, checkout_for
 from app.widgets.session_form import SessionForm
@@ -46,16 +46,23 @@ class SuggestionDialog(QDialog):
 
 
 class PathEdit(QWidget):
-    """A line for a path, with a Browse button. For a command, the file picked is quoted."""
+    """A line for a path, with a Browse button and an optional hint below. For a command, the file picked is quoted."""
 
-    def __init__(self, value, placeholder, command=False):
+    def __init__(self, value, placeholder, command=False, hint=""):
         super().__init__()
         self.command = command
         self.line = QLineEdit(value, placeholderText=placeholder, minimumWidth=360)
-        lay = QHBoxLayout(self)
+        row = QHBoxLayout()
+        row.addWidget(self.line, 1)
+        row.addWidget(QPushButton("Browse…", clicked=self.browse, autoDefault=False))
+        lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(self.line, 1)
-        lay.addWidget(QPushButton("Browse…", clicked=self.browse, autoDefault=False))
+        lay.addLayout(row)
+        if hint:
+            label = QLabel(hint)
+            label.setTextFormat(Qt.PlainText)
+            label.setEnabled(False)  # grey in every palette
+            lay.addWidget(label)
 
     def browse(self):
         start = self.line.text() or os.path.expanduser("~")
@@ -93,24 +100,35 @@ class SettingsDialog(QDialog):
         self.commit_model.setCurrentIndex(max(0, self.commit_model.findData(commit_model)))
         self.commit_model.setToolTip("Commits in the background, on a copy of the conversation")
         self.paths = {}  # setting -> PathEdit
-        rows = (("worktree_dir", "Worktree folder", "Asked for when the first worktree is made"),
-                ("repos_dir", "Repositories folder", "Empty: only repositories opened with Browse"),
-                ("ask_dir", "Side chat folder", ASK_DIR),
-                ("diff_tool", "Diff tool", "Empty: git's diff.tool, else Meld"))
-        for key, _, placeholder in rows:
-            self.paths[key] = PathEdit(paths.get(key, ""), placeholder, command=key == "diff_tool")
-        self.paths["ask_dir"].setToolTip("Used the next time the side chat starts, with a new conversation")
+        for key, placeholder, hint in (
+                ("worktree_dir", "Asked for when the first worktree is made",
+                 f"New branches go to this folder{os.sep}project{os.sep}branch"),
+                ("ask_dir", "Default", "Claude starts a new conversation if you change this"),
+                ("diff_tool", "Empty: git's diff.tool, else Meld", "")):
+            self.paths[key] = PathEdit(paths.get(key, ""), placeholder, command=key == "diff_tool", hint=hint)
+        self.paths["ask_dir"].setToolTip(f"Default: {ASK_DIR}")
         self.paths["diff_tool"].setToolTip("A command that takes two files, for example: code --wait --diff")
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        form = QFormLayout(self)
-        form.addRow("Terminal font", self.family)
-        form.addRow("Font size", self.size)
-        form.addRow("AI Commit model", self.commit_model)
-        for key, label, _ in rows:
-            form.addRow(label, self.paths[key])
-        form.addRow(buttons)
+        sections = (("Appearance", (("Terminal font", self.family), ("Font size", self.size))),
+                    ("Folders", (("Create worktrees in", self.paths["worktree_dir"]),
+                                 ("Run Ask tab in", self.paths["ask_dir"]))),
+                    ("Git", (("Diff tool", self.paths["diff_tool"]), ("AI Commit model", self.commit_model))))
+        lay = QVBoxLayout(self)
+        forms = []
+        for title, rows in sections:
+            box = QGroupBox(title)
+            forms.append(QFormLayout(box))
+            for label, widget in rows:
+                forms[-1].addRow(label, widget)
+            lay.addWidget(box)
+        lay.addWidget(buttons)
+        # each section lays out its own labels: give them one width, so the fields line up across sections
+        labels = [form.itemAt(row, QFormLayout.LabelRole).widget() for form in forms for row in range(form.rowCount())]
+        width = max(label.sizeHint().width() for label in labels)
+        for label in labels:
+            label.setMinimumWidth(width)
         for signal_ in (self.family.currentFontChanged, self.size.valueChanged):
             signal_.connect(lambda _: changed(*self.choice()))
 

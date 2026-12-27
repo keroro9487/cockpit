@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Run by a Claude session to suggest a new session; Claude Cockpit shows it for the user to confirm."""
 import argparse
-import glob
 import json
 import os
 import subprocess
@@ -11,28 +10,16 @@ import time
 STATE = os.path.expanduser("~/.local/state/claude_cockpit")
 REQUESTS = os.path.join(STATE, "requests")
 NOTES = os.path.expanduser("~/.config/claude_cockpit/repos.md")  # which repo covers what
-REPOS_FOLDER = "repos_folder"  # in STATE: the folder of the settings
-
-
-def cloned_in(folder):
-    """The main checkouts directly in folder."""
-    found = glob.glob(os.path.join(glob.escape(folder), "*", ".git")) if folder else []
-    return [os.path.dirname(git) for git in found if os.path.isdir(git)]
 
 
 def known_repos():
-    """The repositories the app has used, and the main checkouts in the repositories folder of its settings."""
-    try:
-        with open(os.path.join(STATE, REPOS_FOLDER), encoding="utf-8") as f:
-            folder = f.read()
-    except OSError:
-        folder = ""
+    """The repositories the app has used."""
     try:
         with open(os.path.join(STATE, "repos.json")) as f:
             saved = json.load(f)
     except (OSError, ValueError):
         saved = []
-    return sorted({os.path.normpath(r) for r in (*saved, *cloned_in(folder))}, key=os.path.basename)
+    return sorted({os.path.normpath(r) for r in saved}, key=os.path.basename)
 
 
 def git_ok(*args):

@@ -56,7 +56,6 @@ class Cockpit(QMainWindow):
         self.list.itemClicked.connect(self.on_session)  # a second click restarts an exited Claude
         self.list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.list.customContextMenuRequested.connect(self.session_menu)
-        SessionForm.browse_from = self.settings.value("repos_dir", "")
         self.form = SessionForm(self.repos())
         self.new_button = QPushButton("New Session", clicked=self.start_from_form)
         self.form.repo.currentIndexChanged.connect(lambda _: self.update_new_button())
@@ -148,7 +147,7 @@ class Cockpit(QMainWindow):
 
     def edit_settings(self):
         before = Terminal.font_choice
-        paths = {key: self.settings.value(key, "") for key in ("worktree_dir", "repos_dir", "ask_dir", "diff_tool")}
+        paths = {key: self.settings.value(key, "") for key in ("worktree_dir", "ask_dir", "diff_tool")}
         dialog = SettingsDialog(self, *before, self.set_font, self.settings.value("commit_model", ""), paths)
         if dialog.exec() == QDialog.Accepted:
             self.set_font(*dialog.choice())
@@ -163,10 +162,6 @@ class Cockpit(QMainWindow):
 
     def apply_paths(self):
         self.git.diff_tool = self.settings.value("diff_tool", "")
-        SessionForm.browse_from = self.settings.value("repos_dir", "")
-        for repo in self.repos():
-            self.form.add_repo(repo)
-        self.save_repos()
 
     def set_font(self, family, size):
         Terminal.font_choice = (family, size)
@@ -478,7 +473,7 @@ class Cockpit(QMainWindow):
             try:
                 os.makedirs(folder, exist_ok=True)
             except OSError as e:
-                QMessageBox.warning(self, "Ask", f"Cannot use the side chat folder:\n{e}")
+                QMessageBox.warning(self, "Ask", f"Cannot use the Ask tab's folder:\n{e}")
                 return
             if self.settings.value("ask_folder", "") != folder:  # Claude resumes only in the folder it started in
                 self.ask_id = str(uuid.uuid4())
@@ -494,8 +489,7 @@ class Cockpit(QMainWindow):
 
     def repos(self):
         saved = self.settings.value("repos", [], list)
-        cloned = cli_new.cloned_in(self.settings.value("repos_dir", ""))
-        found = {os.path.normpath(m) for r in (*saved, *cloned) if os.path.isdir(r) and (m := main_checkout(r))}
+        found = {os.path.normpath(m) for r in saved if os.path.isdir(r) and (m := main_checkout(r))}
         return sorted(found, key=os.path.basename)
 
     def save_repos(self):
@@ -503,8 +497,6 @@ class Cockpit(QMainWindow):
         os.makedirs(cli_new.STATE, exist_ok=True)
         with open(os.path.join(cli_new.STATE, "repos.json"), "w") as f:
             json.dump(self.repos(), f)
-        with open(os.path.join(cli_new.STATE, cli_new.REPOS_FOLDER), "w", encoding="utf-8") as f:
-            f.write(self.settings.value("repos_dir", ""))
 
     def take_request(self):
         """Show the oldest session a Claude suggested, one at a time."""
