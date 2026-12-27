@@ -4,7 +4,7 @@ import os
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QComboBox, QFileDialog, QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 
-from app.git.ops import git, main_checkout
+from worktree_cockpit.git.ops import git, main_checkout
 
 
 class BranchBox(QComboBox):

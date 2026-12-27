@@ -14,15 +14,15 @@ from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QHB
                                QStyle, QStyleOptionViewItem, QStyledItemDelegate, QTextBrowser, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from app.git.ops import (LOG_DATE, LOG_FORMAT, ai_input, change_marks, commit_message,
+from worktree_cockpit.git.ops import (LOG_DATE, LOG_FORMAT, ai_input, change_marks, commit_message,
                          default_remote_branch, diff_revs, diff_tool, difftool_command, discard, edit_check, git, graph_rows,
                          in_progress, is_ancestor, log_state, parse_log, parse_name_status, parse_refs, push_args, rebase_targets,
                          rebasing, reword, side_by_side, split_status, stage, stash_apply, stash_drop, stash_push, stashes,
                          unstage)
-from app.terminal.terminal import DEFAULT_FONT
-from app.widgets import theme
-from app.widgets.background import Background
-from app.widgets.icons import arrow_icon
+from worktree_cockpit.terminal.terminal import DEFAULT_FONT
+from worktree_cockpit.widgets import theme
+from worktree_cockpit.widgets.background import Background
+from worktree_cockpit.widgets.icons import arrow_icon
 
 AI_TOOL = "claude"
 # No tools, hooks or settings: the diff is untrusted input

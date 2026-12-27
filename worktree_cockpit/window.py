@@ -13,20 +13,20 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, 
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter,
                                QStackedWidget, QTabBar, QTabWidget, QToolBar, QVBoxLayout, QWidget)
 
-from app import crash
-from app.cli import new as cli_new
-from app.git.ops import main_checkout
-from app.git.pane import DiffView, GitPanel
-from app.sessions import (ASK_DIR, COMMIT_PROMPT, COMMIT_TOOLS, age_label, branch_of, checkout_for, checkout_of,
+from worktree_cockpit import crash
+from worktree_cockpit.cli import new as cli_new
+from worktree_cockpit.git.ops import main_checkout
+from worktree_cockpit.git.pane import DiffView, GitPanel
+from worktree_cockpit.sessions import (ASK_DIR, COMMIT_PROMPT, COMMIT_TOOLS, age_label, branch_of, checkout_for, checkout_of,
                       claude_argv, has_transcript, session_color, shell_argv, status_label, worktree_command)
-from app.terminal.terminal import DEFAULT_FONT, Terminal
-from app.widgets import theme
-from app.widgets.background import Background
-from app.widgets.cards import Header, SessionDelegate
-from app.widgets.dialogs import SettingsDialog, SuggestionDialog
-from app.widgets.icons import clear_icon, commit_icon, compact_icon, terminal_icon
-from app.widgets.session_form import SessionForm
-from app.widgets.todo import TodoPanel
+from worktree_cockpit.terminal.terminal import DEFAULT_FONT, Terminal
+from worktree_cockpit.widgets import theme
+from worktree_cockpit.widgets.background import Background
+from worktree_cockpit.widgets.cards import Header, SessionDelegate
+from worktree_cockpit.widgets.dialogs import SettingsDialog, SuggestionDialog
+from worktree_cockpit.widgets.icons import clear_icon, commit_icon, compact_icon, terminal_icon
+from worktree_cockpit.widgets.session_form import SessionForm
+from worktree_cockpit.widgets.todo import TodoPanel
 
 POLL_MS = 2000
 
@@ -639,7 +639,8 @@ class Cockpit(QMainWindow):
         """Quit, asking as closing does, and start the app again: it reopens the session shown now."""
         if self.close():
             self.settings.sync()  # the new process reads them
-            QProcess.startDetached(sys.executable, sys.argv)
+            # by the package's folder: sys.argv[0] is a launcher, not a script, when installed
+            QProcess.startDetached(sys.executable, [os.path.dirname(os.path.abspath(__file__)), *sys.argv[1:]])
 
     def closeEvent(self, event):
         busy = [s["name"] for path, s in self.sessions.items()

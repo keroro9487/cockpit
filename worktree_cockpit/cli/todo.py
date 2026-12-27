@@ -10,7 +10,7 @@ import time
 if not __package__:  # run by path, as a Claude does: import from the folder of the app package
     sys.path[0] = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.cli import new as cli_new
+from worktree_cockpit.cli import new as cli_new
 
 if sys.platform == "win32":
     import msvcrt

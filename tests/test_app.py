@@ -1,4 +1,5 @@
 import glob
+import os
 import subprocess
 import sys
 import time
@@ -10,12 +11,12 @@ from PySide6.QtGui import QAction
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialogButtonBox, QStyleOptionViewItem
 
-from app import crash, rename, sessions
-from app import window as main_window
-from app.cli import new as cli_new
-from app.cli import todo as cli_todo
-from app.git import pane as git_pane
-from app.widgets import todo as todo_panel
+from worktree_cockpit import crash, rename, sessions
+from worktree_cockpit import window as main_window
+from worktree_cockpit.cli import new as cli_new
+from worktree_cockpit.cli import todo as cli_todo
+from worktree_cockpit.git import pane as git_pane
+from worktree_cockpit.widgets import todo as todo_panel
 
 
 @pytest.fixture(autouse=True)
@@ -340,7 +341,8 @@ def test_restart_starts_the_app_again_unless_quitting_is_refused(two, monkeypatc
     started = []
     monkeypatch.setattr(main_window.QProcess, "startDetached", lambda *a: started.append(a))
     window.restart()
-    assert started == ([(main_window.sys.executable, main_window.sys.argv)] if restarts else [])
+    package = os.path.dirname(main_window.__file__)
+    assert started == ([(sys.executable, [package, *sys.argv[1:]])] if restarts else [])
 
 
 def test_side_chat_starts_on_click_and_is_resumed(app, monkeypatch, tmp_path):

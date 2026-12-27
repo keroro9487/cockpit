@@ -4,9 +4,9 @@ from PySide6.QtGui import QColor, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QStyle,
                                QStyledItemDelegate, QStyleOptionViewItem, QVBoxLayout, QWidget)
 
-from app.cli import todo as cli_todo
-from app.widgets import theme
-from app.widgets.icons import star_icon
+from worktree_cockpit.cli import todo as cli_todo
+from worktree_cockpit.widgets import theme
+from worktree_cockpit.widgets.icons import star_icon
 
 
 STAR_ROLE = Qt.UserRole + 1  # Qt.UserRole holds the task id

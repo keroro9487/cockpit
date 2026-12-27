@@ -4,7 +4,7 @@ import math
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
 
-from app.widgets import theme
+from worktree_cockpit.widgets import theme
 
 
 def star_icon(filled):

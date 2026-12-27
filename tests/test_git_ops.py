@@ -4,8 +4,8 @@ import sys
 
 import pytest
 
-from app.git import ops as git_ops
-from app.git.ops import (EMPTY_TREE, ai_input, change_marks, checkout_state, commit_message, diff_tool, difftool_command,
+from worktree_cockpit.git import ops as git_ops
+from worktree_cockpit.git.ops import (EMPTY_TREE, ai_input, change_marks, checkout_state, commit_message, diff_tool, difftool_command,
                      discard, edit_check, graph_rows, main_checkout, parse_log, parse_name_status, parse_refs,
                      push_args, rebase_targets, rebasing, reword, side_by_side, split_status, stage, stash_apply,
                      stash_drop, stash_push, stashes, unstage)

@@ -9,8 +9,8 @@ from PySide6.QtGui import QColor, QGuiApplication
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
-from app.terminal.console import Console
-from app.widgets import theme
+from worktree_cockpit.terminal.console import Console
+from worktree_cockpit.widgets import theme
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_FONT = "Consolas" if sys.platform == "win32" else "monospace"

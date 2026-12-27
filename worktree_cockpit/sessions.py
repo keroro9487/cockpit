@@ -7,9 +7,9 @@ import zlib
 
 from PySide6.QtCore import QStandardPaths
 
-from app.cli import new as cli_new
-from app.git.ops import git, worktrees
-from app.widgets import theme
+from worktree_cockpit.cli import new as cli_new
+from worktree_cockpit.git.ops import git, worktrees
+from worktree_cockpit.widgets import theme
 
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -48,8 +48,6 @@ def age_label(seconds):
 def script_command(script):
     """How a Claude runs one of our scripts."""
     path = os.path.join(HERE, script)
-    if sys.platform != "win32":
-        return path
     python = sys.executable.replace("pythonw.exe", "python.exe")
     return " ".join(f'"{p}"'.replace("\\", "/") for p in (python, path))  # "/" works in Bash and PowerShell
 

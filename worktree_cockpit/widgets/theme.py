@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPalette
 
-from app.widgets.schemes import SCHEMES
+from worktree_cockpit.widgets.schemes import SCHEMES
 
 DEFAULT = "Cockpit Dark"
 

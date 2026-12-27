@@ -7,7 +7,7 @@ import threading
 import time
 import traceback
 
-from app.cli import new as cli_new
+from worktree_cockpit.cli import new as cli_new
 
 started = False  # the window is up: from then on an error is only logged
 

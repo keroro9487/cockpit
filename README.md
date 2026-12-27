@@ -7,30 +7,30 @@ Right: a git pane for its worktree, and a side chat.
 ## Requirements
 
 - Windows 10 1809 or newer, or Linux (macOS is untested)
-- Python 3.10 or newer
-- Node.js and npm
+- [uv](https://docs.astral.sh/uv/), which also fetches Python if needed
 - Git (on Windows: [Git for Windows](https://git-scm.com/download/win))
 - [Claude Code](https://code.claude.com), installed and logged in, with `claude` on `PATH`.
   On Windows use the native installer (`claude.exe`).
 
 ## Install and run
 
-Windows:
-
-```bat
-git clone https://github.com/keroro9487/cockpit.git
-cd cockpit
-.\setup.bat
-.\run.bat
+```sh
+uv tool install git+https://github.com/keroro9487/cockpit
+worktree-cockpit
 ```
 
-Linux:
+If `worktree-cockpit` is not found, run `uv tool update-shell` and open a new terminal.
+`uv tool upgrade worktree-cockpit` updates it.
+
+### From a clone, to work on the app
+
+This needs Python 3.10 or newer.
 
 ```sh
 git clone https://github.com/keroro9487/cockpit.git
 cd cockpit
-./setup.sh
-./run.sh
+./setup.sh && ./run.sh          # Linux
+.\setup.bat; .\run.bat          # Windows
 ```
 
 ## Using it
@@ -59,26 +59,26 @@ The diff tool is for double-clicking a file in the git pane. It is a command tha
 `code --wait --diff`.
 
 The themes besides the default are [Base16](https://github.com/tinted-theming/schemes) schemes: to add one, copy its
-16 colors into `app/widgets/schemes.py`. The Claude in the terminal has its own colors; with a light theme, pick a
+16 colors into `worktree_cockpit/widgets/schemes.py`. The Claude in the terminal has its own colors; with a light theme, pick a
 light one there with `/theme`.
 
 ## Optional setup
 
 - `~/.config/worktree_cockpit/repos.md`: notes on which repository covers what, read by Claude when you ask it
   to start a task. A branch naming rule can go there too.
-- `app/instructions.md` is appended to every session's system prompt; edit it to fit your workflow.
+- `worktree_cockpit/instructions.md` is appended to every session's system prompt; edit it to fit your workflow.
 
 ## Layout
 
 | Path | Content |
 |---|---|
-| `app/window.py` | the main window |
-| `app/crash.py` | logs uncaught errors |
-| `app/sessions.py` | what a session runs: command lines, checkout, status |
-| `app/widgets/` | to-do list, new-session form, dialogs, icons |
-| `app/git/` | the git pane |
-| `app/terminal/` | the terminal widget |
-| `app/cli/` | the scripts a Claude session runs |
+| `worktree_cockpit/window.py` | the main window |
+| `worktree_cockpit/crash.py` | logs uncaught errors |
+| `worktree_cockpit/sessions.py` | what a session runs: command lines, checkout, status |
+| `worktree_cockpit/widgets/` | to-do list, new-session form, dialogs, icons |
+| `worktree_cockpit/git/` | the git pane |
+| `worktree_cockpit/terminal/` | the terminal widget |
+| `worktree_cockpit/cli/` | the scripts a Claude session runs |
 | `tests/` | tests |
 
 ## Tests
@@ -91,6 +91,10 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q        # Linux
 $env:QT_QPA_PLATFORM="offscreen"; .venv\Scripts\python -m pytest -q    # Windows
 ```
 
+## License
+
+MIT, see [LICENSE](LICENSE). The terminal is [xterm.js](https://xtermjs.org), MIT license.
+
 ## Credits
 
-The git pane (`app/git`) comes from git_ui, MIT license, see [app/git/LICENSE](app/git/LICENSE).
+The git pane (`worktree_cockpit/git`) comes from git_ui, MIT license, see [worktree_cockpit/git/LICENSE](worktree_cockpit/git/LICENSE).

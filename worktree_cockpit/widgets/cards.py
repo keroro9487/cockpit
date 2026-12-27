@@ -3,8 +3,8 @@ from PySide6.QtCore import QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath
 from PySide6.QtWidgets import QLabel, QStyle, QStyledItemDelegate
 
-from app.sessions import session_color
-from app.widgets import theme
+from worktree_cockpit.sessions import session_color
+from worktree_cockpit.widgets import theme
 
 
 class SessionDelegate(QStyledItemDelegate):
