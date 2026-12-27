@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog
                                QGroupBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
 from app.sessions import ASK_DIR, COMMIT_MODELS, checkout_for
+from app.widgets import theme
 from app.widgets.session_form import SessionForm
 
 
@@ -82,17 +83,23 @@ class PathEdit(QWidget):
 
 
 class SettingsDialog(QDialog):
-    """The terminals' font, the model of AI Commit, the folders and the diff tool. changed(family, size) is called on
-    every font change, to preview it."""
+    """The theme, the code font and its sizes, the model of AI Commit, the folders and the diff tool.
+    changed(family, size, diff_size) is called on every font change, to preview it."""
 
-    def __init__(self, parent, family, size, changed, commit_model, paths):
+    def __init__(self, parent, family, size, diff_size, changed, commit_model, paths, theme_name):
         super().__init__(parent)
         self.setWindowTitle("Settings")
+        self.theme = QComboBox()
+        self.theme.addItems(theme.NAMES)
+        self.theme.setCurrentText(theme_name)
+        self.theme.setToolTip("Applies after a restart")
         self.family = QFontComboBox()
         self.family.setFontFilters(QFontComboBox.MonospacedFonts)
         # "monospace" is an alias, show the font behind it
         self.family.setCurrentFont(QFont(QFontInfo(QFont(family)).family()))
         self.size = QSpinBox(minimum=8, maximum=40, value=size, suffix=" px")
+        self.diff_size = QSpinBox(minimum=8, maximum=40, value=diff_size, suffix=" px")
+        self.diff_size.setToolTip("The diff and the commit message")
         self.commit_model = QComboBox()
         self.commit_model.addItem("Same as the chat", "")
         for model in COMMIT_MODELS:
@@ -111,7 +118,8 @@ class SettingsDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        sections = (("Appearance", (("Terminal font", self.family), ("Font size", self.size))),
+        sections = (("Appearance", (("Theme", self.theme), ("Code font", self.family), ("Terminal font size", self.size),
+                                    ("Diff font size", self.diff_size))),
                     ("Folders", (("Create worktrees in", self.paths["worktree_dir"]),
                                  ("Run Ask tab in", self.paths["ask_dir"]))),
                     ("Git", (("Diff tool", self.paths["diff_tool"]), ("AI Commit model", self.commit_model))))
@@ -129,8 +137,8 @@ class SettingsDialog(QDialog):
         width = max(label.sizeHint().width() for label in labels)
         for label in labels:
             label.setMinimumWidth(width)
-        for signal_ in (self.family.currentFontChanged, self.size.valueChanged):
+        for signal_ in (self.family.currentFontChanged, self.size.valueChanged, self.diff_size.valueChanged):
             signal_.connect(lambda _: changed(*self.choice()))
 
     def choice(self):
-        return self.family.currentFont().family(), self.size.value()
+        return self.family.currentFont().family(), self.size.value(), self.diff_size.value()

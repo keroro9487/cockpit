@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, 
 from app import crash
 from app.cli import new as cli_new
 from app.git.ops import main_checkout
-from app.git.pane import GitPanel
+from app.git.pane import DiffView, GitPanel
 from app.sessions import (ASK_DIR, COMMIT_PROMPT, COMMIT_TOOLS, age_label, branch_of, checkout_for, checkout_of,
                       claude_argv, has_transcript, session_color, shell_argv, status_label, worktree_command)
 from app.terminal.terminal import DEFAULT_FONT, Terminal
@@ -52,6 +52,8 @@ class Cockpit(QMainWindow):
         self.asking = False  # a suggested session is on screen
         Terminal.font_choice = (self.settings.value("font_family", DEFAULT_FONT),
                                 int(self.settings.value("font_size", 16)))
+        family, size = Terminal.font_choice
+        DiffView.font_choice = (family, int(self.settings.value("diff_font_size", size)))
         for stale in glob.glob(os.path.join(cli_new.REQUESTS, "*.json")):  # sent while the app was closed
             os.remove(stale)
 
@@ -151,16 +153,20 @@ class Cockpit(QMainWindow):
     # ------------------------------------------------------------ settings
 
     def edit_settings(self):
-        before = Terminal.font_choice
+        before = (*Terminal.font_choice, DiffView.font_choice[1])
         paths = {key: self.settings.value(key, "") for key in ("worktree_dir", "ask_dir", "diff_tool")}
-        dialog = SettingsDialog(self, *before, self.set_font, self.settings.value("commit_model", ""), paths)
+        chosen = self.settings.value("theme", theme.DEFAULT)
+        dialog = SettingsDialog(self, *before, self.set_font, self.settings.value("commit_model", ""), paths, chosen)
         if dialog.exec() == QDialog.Accepted:
             self.set_font(*dialog.choice())
-            self.settings.setValue("font_family", dialog.choice()[0])
-            self.settings.setValue("font_size", dialog.choice()[1])
+            for key, value in zip(("font_family", "font_size", "diff_font_size"), dialog.choice()):
+                self.settings.setValue(key, value)
             self.settings.setValue("commit_model", dialog.commit_model.currentData())
             for key, edit in dialog.paths.items():
                 self.settings.setValue(key, edit.value())
+            self.settings.setValue("theme", dialog.theme.currentText())
+            if dialog.theme.currentText() != chosen:
+                QMessageBox.information(self, "Theme", "Restart Claude Cockpit to use the new theme.")
             self.apply_paths()
         else:
             self.set_font(*before)
@@ -168,10 +174,11 @@ class Cockpit(QMainWindow):
     def apply_paths(self):
         self.git.diff_tool = self.settings.value("diff_tool", "")
 
-    def set_font(self, family, size):
+    def set_font(self, family, size, diff_size):
         Terminal.font_choice = (family, size)
-        for terminal in self.findChildren(Terminal):
-            terminal.apply_font()
+        DiffView.font_choice = (family, diff_size)
+        for widget in (*self.findChildren(Terminal), *self.findChildren(DiffView)):
+            widget.apply_font()
 
     # ------------------------------------------------------------ session list
 
@@ -215,7 +222,7 @@ class Cockpit(QMainWindow):
                 latest = {"id": entry.get("sessionId", session["id"]), "name": entry.get("name") or session["name"]}
                 changed |= latest != session
                 session.update(latest)
-            text, color = ("closed", theme.MUTED) if entry is None else status_label(entry)
+            text, color = ("closed", theme.current.muted) if entry is None else status_label(entry)
             text += self.track(path, (entry or {}).get("status"))
             item.setText(f"{session['name']}\n{os.path.basename(path)} · {text}")
             item.setForeground(QColor(color))
@@ -624,7 +631,7 @@ class Cockpit(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
-    theme.apply(app)
+    theme.apply(app, QSettings("claude_cockpit", "cockpit").value("theme", theme.DEFAULT))
     signal.signal(signal.SIGINT, lambda *_: app.quit())
     QTimer(app, interval=200, timeout=lambda: None).start()
     window = Cockpit()

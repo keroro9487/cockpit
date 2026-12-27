@@ -9,6 +9,7 @@ from PySide6.QtCore import QStandardPaths
 
 from app.cli import new as cli_new
 from app.git.ops import git, worktrees
+from app.widgets import theme
 
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -27,12 +28,12 @@ def status_label(entry):
     """(text, color) for the `claude agents --json` entry of one of our Claude processes."""
     status = entry.get("status")
     if status == "waiting":
-        return f"needs you: {entry.get('waitingFor', 'input')}", "#ff6b6b"
+        return f"needs you: {entry.get('waitingFor', 'input')}", theme.current.red
     if status == "busy":
-        return "working", "#5b8cff"
+        return "working", theme.current.accent
     if status == "idle":
-        return "idle", "#4cc38a"
-    return "starting", "#858c9b"
+        return "idle", theme.current.green
+    return "starting", theme.current.muted
 
 
 def age_label(seconds):

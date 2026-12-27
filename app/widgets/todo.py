@@ -10,7 +10,6 @@ from app.widgets.icons import star_icon
 
 
 STAR_ROLE = Qt.UserRole + 1  # Qt.UserRole holds the task id
-STAR_BACKGROUND = "#4a4020"
 
 
 class TodoDelegate(QStyledItemDelegate):
@@ -32,7 +31,7 @@ class TodoDelegate(QStyledItemDelegate):
         if index.data(Qt.UserRole) is not None:
             return super().paint(painter, option, index)
         painter.save()
-        painter.setPen(QColor("#999999"))
+        painter.setPen(QColor(theme.current.muted))
         text = painter.boundingRect(option.rect, Qt.AlignCenter, "Done")
         painter.drawText(option.rect, Qt.AlignCenter, "Done")
         y = option.rect.center().y()
@@ -62,7 +61,7 @@ class TodoList(QListWidget):
         super().__init__(wordWrap=True)
         self.setDragDropMode(QAbstractItemView.InternalMove)
         palette = self.palette()
-        palette.setColor(QPalette.Window, QColor(theme.MUTED))  # Fusion outlines the check boxes with a shade of it
+        palette.setColor(QPalette.Window, QColor(theme.current.muted))  # Fusion outlines the check boxes with a shade of it
         self.setPalette(palette)
 
     def dropEvent(self, event):
@@ -134,8 +133,9 @@ class TodoPanel(QWidget):
             star = todo.get("star", False)
             lit = star and not todo["done"]
             item.setData(STAR_ROLE, star)
-            item.setData(Qt.BackgroundRole, QColor(STAR_BACKGROUND) if lit else None)
-            item.setData(Qt.ForegroundRole, QColor("#858c9b") if todo["done"] else QColor("#ffe58a") if lit else None)
+            item.setData(Qt.BackgroundRole, QColor(theme.current.star_bg) if lit else None)
+            item.setData(Qt.ForegroundRole, QColor(theme.current.muted) if todo["done"]
+                         else QColor(theme.current.star_text) if lit else None)
             if todo["id"] == current:
                 self.list.setCurrentItem(item)
         self.list.blockSignals(False)

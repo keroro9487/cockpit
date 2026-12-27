@@ -379,7 +379,7 @@ def test_todo_list_is_shared_by_app_and_claude(app, capsys):
     assert panel.list.item(2).font().strikeOut()
 
     panel.toggle_star(panel.list.item(0))
-    assert panel.list.item(0).data(main_window.Qt.BackgroundRole) == main_window.QColor(todo_panel.STAR_BACKGROUND)
+    assert panel.list.item(0).data(main_window.Qt.BackgroundRole) == main_window.QColor(main_window.theme.current.star_bg)
     assert panel.list.item(0).text() == "review the PR"  # the star is only drawn
     capsys.readouterr()
     cli_todo.main(["list"])
@@ -426,13 +426,20 @@ def test_todo_drag_and_star_click(app):
 def test_font_setting_is_kept_on_ok_and_restored_on_cancel(app, monkeypatch, tmp_path):
     monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
     monkeypatch.setattr(main_window.Terminal, "font_choice", main_window.Terminal.font_choice)
+    monkeypatch.setattr(main_window.DiffView, "font_choice", main_window.DiffView.font_choice)
     window = main_window.Cockpit()
     for answer, size in ((main_window.QDialog.Accepted, 20), (main_window.QDialog.Rejected, 30)):
-        monkeypatch.setattr(main_window.SettingsDialog, "exec",
-                            lambda dialog, size=size, answer=answer: dialog.size.setValue(size) or answer)
+        def fill(dialog, size=size, answer=answer):
+            dialog.size.setValue(size)
+            dialog.diff_size.setValue(size - 8)
+            return answer
+
+        monkeypatch.setattr(main_window.SettingsDialog, "exec", fill)
         window.edit_settings()
     assert main_window.Terminal.font_choice[1] == 20
     assert int(window.settings.value("font_size")) == 20
+    assert window.git.diff.left.font().pixelSize() == 12
+    assert int(window.settings.value("diff_font_size")) == 12
 
 
 @pytest.mark.parametrize("seen, pushed", [(True, True), (False, False)])
@@ -494,6 +501,29 @@ def test_worktree_folder_is_asked_for_once(app, monkeypatch, tmp_path):
     window.new_session(repo, "three")
     assert len(asked) == 2
     assert [argv[-1] for argv in created] == [main_window.os.path.join(folder, "proj", b) for b in ("two", "three")]
+
+
+def test_theme_is_kept_for_the_next_start(app, monkeypatch):
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    told = []
+    monkeypatch.setattr(main_window.QMessageBox, "information", lambda *args: told.append(args))
+    window = main_window.Cockpit()
+
+    def fill(dialog):
+        dialog.theme.setCurrentText("Nord")
+        return main_window.QDialog.Accepted
+
+    monkeypatch.setattr(main_window.SettingsDialog, "exec", fill)
+    window.edit_settings()
+    window.edit_settings()  # no change: nothing to say
+    assert window.settings.value("theme") == "Nord" and len(told) == 1
+
+
+@pytest.mark.parametrize("name", main_window.theme.NAMES)
+def test_every_theme_has_all_the_colors(app, monkeypatch, name):
+    monkeypatch.setattr(main_window.theme, "current", main_window.theme.current)  # restored afterwards
+    main_window.theme.use(name)
+    assert vars(main_window.theme.current).keys() == vars(main_window.theme.COCKPIT_DARK).keys()
 
 
 def test_path_settings_are_kept_and_applied(app, monkeypatch, tmp_path):

@@ -24,7 +24,7 @@ class SessionDelegate(QStyledItemDelegate):
         shape.addRoundedRect(card, 8, 8)
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
-        background = QColor(theme.RAISED if selected or option.state & QStyle.State_MouseOver else theme.SURFACE)
+        background = QColor(theme.current.raised if selected or option.state & QStyle.State_MouseOver else theme.current.surface)
         painter.fillPath(shape, background)
         if state.startswith("needs you"):  # stands out from across the room
             tint = QColor(color)
@@ -34,7 +34,7 @@ class SessionDelegate(QStyledItemDelegate):
         painter.fillRect(QRectF(card.left(), card.top(), 4, card.height()), QColor(session_color(index.data(Qt.UserRole))))
         painter.setClipping(False)
         if selected or state.startswith("needs you"):
-            painter.setPen(QColor(theme.ACCENT) if selected else color)
+            painter.setPen(QColor(theme.current.accent) if selected else color)
             painter.drawPath(shape)
 
         inner = card.toRect().adjusted(14, 6, -10, -6)
@@ -44,7 +44,7 @@ class SessionDelegate(QStyledItemDelegate):
         bold = QFont(option.font)
         bold.setBold(True)
         painter.setFont(bold)
-        painter.setPen(QColor("#ffffff" if selected else theme.TEXT))
+        painter.setPen(QColor(theme.current.strong if selected else theme.current.text))
         painter.drawText(top, Qt.AlignVCenter, QFontMetrics(bold).elidedText(name, Qt.ElideRight, top.width()))
 
         metrics = QFontMetrics(option.font)
@@ -52,7 +52,7 @@ class SessionDelegate(QStyledItemDelegate):
         painter.setFont(option.font)
         painter.setPen(color)
         painter.drawText(bottom, Qt.AlignVCenter | Qt.AlignRight, state)
-        painter.setPen(QColor(theme.MUTED))
+        painter.setPen(QColor(theme.current.muted))
         room = bottom.width() - metrics.horizontalAdvance(state) - 8
         painter.drawText(bottom, Qt.AlignVCenter, metrics.elidedText(folder, Qt.ElideMiddle, room))
         painter.restore()
@@ -91,14 +91,14 @@ class Header(QLabel):
         top = (self.height() - 2 - height) // 2
         for text, font in ((project, bold), (f"⎇ {branch}", self.font())):
             box = QRect(x, top, min(QFontMetrics(font).horizontalAdvance(text) + 18, self.width() - x), height)
-            painter.setPen(QColor(theme.BORDER))
-            painter.setBrush(QColor(theme.RAISED))
+            painter.setPen(QColor(theme.current.border))
+            painter.setBrush(QColor(theme.current.raised))
             painter.drawRoundedRect(box, 6, 6)
-            painter.setPen(QColor(theme.TEXT))
+            painter.setPen(QColor(theme.current.text))
             painter.setFont(font)
             painter.drawText(box, Qt.AlignCenter, QFontMetrics(font).elidedText(text, Qt.ElideRight, box.width() - 10))
             x = box.right() + 8
         rest = QRect(x + 4, top, max(0, self.width() - x - 8), height)
-        painter.setPen(QColor(theme.MUTED))
+        painter.setPen(QColor(theme.current.muted))
         painter.setFont(self.font())
         painter.drawText(rest, Qt.AlignVCenter, QFontMetrics(self.font()).elidedText(name, Qt.ElideRight, rest.width()))

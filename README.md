@@ -46,7 +46,7 @@ cd cockpit
 
 ## Settings
 
-**Appearance** has the terminals' font and size. **Git** has the diff tool and the model of AI Commit.
+**Appearance** has the theme (applies after a restart) and the code font, with one size for the terminals and one for the diff and commit message. **Git** has the diff tool and the model of AI Commit.
 
 | Section | Setting | Empty means |
 |---|---|---|
@@ -56,6 +56,10 @@ cd cockpit
 
 The diff tool is for double-clicking a file in the git pane. It is a command that takes two files, such as
 `code --wait --diff`.
+
+The themes besides the default are [Base16](https://github.com/tinted-theming/schemes) schemes: to add one, copy its
+16 colors into `app/widgets/schemes.py`. The Claude in the terminal has its own colors; with a light theme, pick a
+light one there with `/theme`.
 
 ## Optional setup
 

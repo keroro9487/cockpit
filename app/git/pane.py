@@ -19,6 +19,8 @@ from app.git.ops import (LOG_DATE, LOG_FORMAT, ai_input, change_marks, commit_me
                          in_progress, is_ancestor, log_state, parse_log, parse_name_status, parse_refs, push_args, rebase_targets,
                          rebasing, reword, side_by_side, split_status, stage, stash_apply, stash_drop, stash_push, stashes,
                          unstage)
+from app.terminal.terminal import DEFAULT_FONT
+from app.widgets import theme
 from app.widgets.background import Background
 from app.widgets.icons import arrow_icon
 
@@ -30,20 +32,12 @@ AI_ARGS = ["-p", "--model", "haiku", "--safe-mode", "--tools", "", "--no-session
            "style of the recent commit subjects. Reply with the message only, without quotes or code fences."]
 POLL_MS = 2000
 LOG_LIMIT = 500
-COLORS = {"del": "#4a2529", "add": "#1e3d2b", "pad": "#22252d", "gap": "#2a3242"}
-MARK_COLORS = {"del": "#d9534f", "add": "#3fa34d", "chg": "#e0a030"}
 LANE_W = 14
 LANE_COLORS = ["#c0392b", "#2471a3", "#229954", "#d68910", "#7d3c98", "#17a589", "#ba4a00", "#6c7a96"]
 GRAPH_ROLE = Qt.UserRole + 1
 REFS_ROLE = Qt.UserRole + 2
-REF_STYLES = {  # kind: background, border, text, bold
-    "head": ("#c0392b", "#922b21", "#ffffff", True),
-    "local": ("#1e3d2b", "#2f8f5b", "#8fe0b4", False),
-    "remote": ("#1f3350", "#3d73b8", "#a5cbff", False),
-    "tag": ("#3d3519", "#8f7a1f", "#f0d877", False),
-}
-STATUS_COLORS = {"M": "#e5a94b", "T": "#e5a94b", "A": "#4cc38a", "D": "#ff6b6b", "R": "#c08be6", "C": "#c08be6",
-                 "??": "#9aa3b2", "U": "#ff6b6b"}
+STATUS_COLORS = {"M": "yellow", "T": "yellow", "A": "green", "D": "red", "R": "purple", "C": "purple",
+                 "??": "muted", "U": "red"}  # names of theme colors
 
 
 class ChangeMap(QWidget):
@@ -62,11 +56,11 @@ class ChangeMap(QWidget):
 
     def paintEvent(self, event):
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor(COLORS["pad"]))
+        painter.fillRect(self.rect(), QColor(theme.current.diff_pad))
         for start, count, kind in self.marks:
             top = start * self.height() // self.total
             painter.fillRect(1, top, self.width() - 2, max(2, count * self.height() // self.total),
-                             QColor(MARK_COLORS[kind]))
+                             QColor(getattr(theme.current, f"mark_{kind}")))
 
     def mousePressEvent(self, event):
         if self.total:
@@ -76,19 +70,26 @@ class ChangeMap(QWidget):
     mouseMoveEvent = mousePressEvent
 
 
+def code_font():
+    """The font of the diff and of commit messages."""
+    family, size = DiffView.font_choice
+    font = QFont(family)
+    font.setStyleHint(QFont.TypeWriter)
+    font.setPixelSize(size)  # pixels, as in the terminals
+    return font
+
+
 class DiffView(QWidget):
+    font_choice = (DEFAULT_FONT, 16)  # family, size in pixels
+
     def __init__(self):
         super().__init__()
         self.header = QLabel()
         self.header.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        font = QFont("Monospace")
-        font.setStyleHint(QFont.TypeWriter)
         self.left, self.right = QPlainTextEdit(), QPlainTextEdit()
         for ed in (self.left, self.right):
             ed.setReadOnly(True)
             ed.setLineWrapMode(QPlainTextEdit.NoWrap)
-            ed.setFont(font)
-            ed.setTabStopDistance(4 * ed.fontMetrics().horizontalAdvance(" "))
         for a, b in ((self.left, self.right), (self.right, self.left)):
             a.verticalScrollBar().valueChanged.connect(b.verticalScrollBar().setValue)
             a.horizontalScrollBar().valueChanged.connect(b.horizontalScrollBar().setValue)
@@ -104,6 +105,13 @@ class DiffView(QWidget):
         body.addWidget(split, 1)
         body.addWidget(self.map)
         lay.addLayout(body, 1)
+        self.apply_font()
+
+    def apply_font(self):
+        font = code_font()
+        for ed in (self.left, self.right):
+            ed.setFont(font)
+            ed.setTabStopDistance(4 * ed.fontMetrics().horizontalAdvance(" "))
 
     def clear(self):
         self.header.setText("")
@@ -119,8 +127,9 @@ class DiffView(QWidget):
             rows = [(None, msg, None, msg, "gap")]
         left = {"chg": "del", "del": "del", "add": "pad", "gap": "gap"}
         right = {"chg": "add", "add": "add", "del": "pad", "gap": "gap"}
-        self._fill(self.left, [(r[0], r[1], COLORS.get(left.get(r[4]))) for r in rows])
-        self._fill(self.right, [(r[2], r[3], COLORS.get(right.get(r[4]))) for r in rows])
+        colors = {kind: getattr(theme.current, f"diff_{kind}") for kind in ("del", "add", "pad", "gap")}
+        self._fill(self.left, [(r[0], r[1], colors.get(left.get(r[4]))) for r in rows])
+        self._fill(self.right, [(r[2], r[3], colors.get(right.get(r[4]))) for r in rows])
         self.map.set_marks(change_marks(rows), len(rows))
         first = next((i for i, r in enumerate(rows) if r[4] != "same"), 0)
         self.left.verticalScrollBar().setValue(max(0, first - 5))
@@ -163,7 +172,7 @@ class GraphDelegate(QStyledItemDelegate):
             for seg in segments:
                 painter.setPen(QPen(QColor(LANE_COLORS[seg[color_end] % len(LANE_COLORS)]), 2))
                 painter.drawLine(x(seg[0]), y1, x(seg[1]), y2)
-        painter.setPen(QPen(QColor("#d7dae0"), 1))
+        painter.setPen(QPen(QColor(theme.current.text), 1))
         painter.setBrush(QColor(LANE_COLORS[col % len(LANE_COLORS)]))
         painter.drawEllipse(x(col) - 4, mid - 4, 8, 8)
         painter.restore()
@@ -185,7 +194,7 @@ class RefsDelegate(QStyledItemDelegate):
         painter.setRenderHint(QPainter.Antialiasing)
         x, top, height = opt.rect.left() + 3, opt.rect.top() + 1, opt.rect.height() - 2
         for kind, label in refs:
-            background, border, color, bold = REF_STYLES[kind]
+            background, border, color, bold = theme.current.refs[kind]
             font = QFont(opt.font)
             font.setBold(bold)
             box = QRect(x, top, QFontMetrics(font).horizontalAdvance(label) + 10, height)
@@ -211,7 +220,7 @@ class MessageDialog(QDialog):
         self.setWindowTitle(title)
         self.resize(700, 400)
         self.editor = QPlainTextEdit(message.rstrip("\n"))
-        self.editor.setFont(QFont("Monospace"))
+        self.editor.setFont(code_font())
         buttons = QDialogButtonBox(accept | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -219,7 +228,7 @@ class MessageDialog(QDialog):
         if warning:
             label = QLabel(warning)
             label.setWordWrap(True)
-            label.setStyleSheet("color: #e5a94b;")
+            label.setStyleSheet(f"color: {theme.current.yellow};")
             lay.addWidget(label)
         lay.addWidget(self.editor)
         lay.addWidget(buttons)
@@ -318,9 +327,9 @@ class GitPanel(QMainWindow):
         buttons = QHBoxLayout()
         self.index_buttons = []
         style = self.style()
-        for title, run, area, theme, fallback in (("Stage", stage, "unstaged", "list-add", QStyle.SP_ArrowDown),
+        for title, run, area, icon, fallback in (("Stage", stage, "unstaged", "list-add", QStyle.SP_ArrowDown),
                                                   ("Unstage", unstage, "staged", "list-remove", QStyle.SP_ArrowUp)):
-            button = QPushButton(QIcon.fromTheme(theme, style.standardIcon(fallback)), title,
+            button = QPushButton(QIcon.fromTheme(icon, style.standardIcon(fallback)), title,
                                  toolTip=f"{title} the selected files")
             button.clicked.connect(lambda _=False, run=run, area=area: self.change_index(run, self.selected(area)))
             buttons.addWidget(button)
@@ -686,8 +695,8 @@ class GitPanel(QMainWindow):
             font = it.font(col)
             font.setBold(True)
             it.setFont(col, font)
-            it.setForeground(col, QColor("#d7dae0"))
-            it.setBackground(col, QColor("#272b34"))
+            it.setForeground(col, QColor(theme.current.text))
+            it.setBackground(col, QColor(theme.current.raised))
         self.files.addTopLevelItem(it)
         it.setFirstColumnSpanned(True)
 
@@ -698,7 +707,7 @@ class GitPanel(QMainWindow):
             it = QTreeWidgetItem([status, name, f"{folder}  ← {old}" if old else folder])
             it.setData(0, Qt.UserRole, (status, path, old, area))
             for col in range(3):
-                it.setForeground(col, QColor(STATUS_COLORS.get(status, "#d7dae0")))
+                it.setForeground(col, QColor(getattr(theme.current, STATUS_COLORS.get(status, "text"))))
                 if status == "U":
                     font = it.font(col)
                     font.setBold(True)

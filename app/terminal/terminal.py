@@ -102,9 +102,13 @@ class Terminal(QWebEngineView):
         channel = QWebChannel(self)
         channel.registerObject("pty", self.pty)
         self.page().setWebChannel(channel)
-        self.page().setBackgroundColor(QColor(theme.WINDOW))  # no white flash before the page is there
+        self.page().setBackgroundColor(QColor(theme.current.window))  # no white flash before the page is there
+        self.loadFinished.connect(self.apply_theme)
         self.loadFinished.connect(self.apply_font)
         self.load(QUrl.fromLocalFile(os.path.join(HERE, "term.html")))
+
+    def apply_theme(self):
+        self.page().runJavaScript(f"setTheme({json.dumps(theme.current.terminal)})")
 
     def apply_font(self):
         self.page().runJavaScript(f"setFont(...{json.dumps(self.font_choice)})")

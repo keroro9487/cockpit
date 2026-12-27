@@ -4,14 +4,16 @@ import math
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
 
+from app.widgets import theme
+
 
 def star_icon(filled):
-    """A five-pointed star: gold if the task is starred, else a gray outline."""
+    """A five-pointed star: gold if the task is starred, else a muted outline."""
     pixmap = QPixmap(64, 64)
     pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.Antialiasing)
-    painter.setPen(QPen(QColor("#d99a00" if filled else "#999999"), 5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    painter.setPen(QPen(QColor("#d99a00" if filled else theme.current.muted), 5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
     painter.setBrush(QColor("#ffc31f") if filled else Qt.NoBrush)
     painter.drawPolygon(QPolygonF([QPointF(32 + r * math.sin(i * math.pi / 5), 34 - r * math.cos(i * math.pi / 5))
                                    for i, r in enumerate([29, 13] * 5)]))
@@ -20,12 +22,12 @@ def star_icon(filled):
 
 
 def line_icon(*strokes):
-    """A light gray icon of polylines on a 64 x 64 grid."""
+    """An icon of polylines on a 64 x 64 grid."""
     pixmap = QPixmap(64, 64)
     pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.Antialiasing)
-    painter.setPen(QPen(QColor("#c4c8d0"), 5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    painter.setPen(QPen(QColor(theme.current.icon), 5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
     for stroke in strokes:
         painter.drawPolyline(QPolygonF([QPointF(x, y) for x, y in stroke]))
     painter.end()
