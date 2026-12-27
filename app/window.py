@@ -9,7 +9,7 @@ import uuid
 
 from PySide6.QtCore import QProcess, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, QLineEdit, QListWidget,
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter,
                                QStackedWidget, QTabBar, QTabWidget, QToolBar, QVBoxLayout, QWidget)
 
@@ -20,9 +20,11 @@ from app.git.pane import GitPanel
 from app.sessions import (ASK_DIR, COMMIT_PROMPT, COMMIT_TOOLS, age_label, branch_of, checkout_for, checkout_of,
                       claude_argv, has_transcript, session_color, shell_argv, status_label, worktree_command)
 from app.terminal.terminal import DEFAULT_FONT, Terminal
+from app.widgets import theme
 from app.widgets.background import Background
+from app.widgets.cards import Header, SessionDelegate
 from app.widgets.dialogs import SettingsDialog, SuggestionDialog
-from app.widgets.icons import clear_icon, commit_icon, compact_icon, dot, terminal_icon
+from app.widgets.icons import clear_icon, commit_icon, compact_icon, terminal_icon
 from app.widgets.session_form import SessionForm
 from app.widgets.todo import TodoPanel
 
@@ -54,6 +56,8 @@ class Cockpit(QMainWindow):
             os.remove(stale)
 
         self.list = QListWidget()
+        self.list.setItemDelegate(SessionDelegate(self.list))
+        self.list.setMouseTracking(True)  # the card under the mouse lights up
         self.list.currentItemChanged.connect(self.on_session)
         self.list.itemClicked.connect(self.on_session)  # a second click restarts an exited Claude
         self.list.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -78,8 +82,7 @@ class Cockpit(QMainWindow):
         column.addWidget(self.todos)
         column.setSizes([650, 350])
 
-        self.header = QLabel("Pick a session, or start a new one")
-        self.header.setTextFormat(Qt.PlainText)
+        self.header = Header("Pick a session, or start a new one")
         self.stack = QStackedWidget()
         self.stack.addWidget(QWidget())  # shown while nothing is selected
         center = QWidget()
@@ -203,7 +206,7 @@ class Cockpit(QMainWindow):
         for path, session in self.sessions.items():
             item = items.get(path)
             if not item:  # new ones go to the end: rows never move under the mouse
-                item = QListWidgetItem(dot(session_color(path)), "")
+                item = QListWidgetItem()
                 item.setData(Qt.UserRole, path)
                 item.setToolTip(path)
                 self.list.addItem(item)
@@ -212,7 +215,7 @@ class Cockpit(QMainWindow):
                 latest = {"id": entry.get("sessionId", session["id"]), "name": entry.get("name") or session["name"]}
                 changed |= latest != session
                 session.update(latest)
-            text, color = ("closed", "#999999") if entry is None else status_label(entry)
+            text, color = ("closed", theme.MUTED) if entry is None else status_label(entry)
             text += self.track(path, (entry or {}).get("status"))
             item.setText(f"{session['name']}\n{os.path.basename(path)} · {text}")
             item.setForeground(QColor(color))
@@ -297,8 +300,7 @@ class Cockpit(QMainWindow):
         self.update_command_buttons()
         if not session:
             self.stack.setCurrentIndex(0)
-            self.header.setText("Pick a session, or start a new one")
-            self.header.setStyleSheet("")
+            self.header.clear_session()
             self.git.set_repo(None)
             return
         terminal = self.terminals.get(path)
@@ -452,9 +454,7 @@ class Cockpit(QMainWindow):
                 return
             repo, branch, name = found
             self.git.set_repo(repo)
-            self.header.setText(f"{name}  ⎇ {branch}   —   {self.sessions[path]['name']}")
-            self.header.setStyleSheet(f"background: {session_color(path)}; color: white; padding: 6px; "
-                                      "font-weight: bold;")
+            self.header.show_session(name, branch, self.sessions[path]["name"], session_color(path))
 
         if later:
             self.follower.run(look, show)
@@ -624,6 +624,7 @@ class Cockpit(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
+    theme.apply(app)
     signal.signal(signal.SIGINT, lambda *_: app.quit())
     QTimer(app, interval=200, timeout=lambda: None).start()
     window = Cockpit()

@@ -5,11 +5,12 @@ import os
 import sys
 
 from PySide6.QtCore import QObject, QSocketNotifier, QUrl, Signal, Slot
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QColor, QGuiApplication
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
 from app.terminal.console import Console
+from app.widgets import theme
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_FONT = "Consolas" if sys.platform == "win32" else "monospace"
@@ -101,6 +102,7 @@ class Terminal(QWebEngineView):
         channel = QWebChannel(self)
         channel.registerObject("pty", self.pty)
         self.page().setWebChannel(channel)
+        self.page().setBackgroundColor(QColor(theme.WINDOW))  # no white flash before the page is there
         self.loadFinished.connect(self.apply_font)
         self.load(QUrl.fromLocalFile(os.path.join(HERE, "term.html")))
 

@@ -5,18 +5,6 @@ from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
 
 
-def dot(color):
-    pixmap = QPixmap(12, 12)
-    pixmap.fill(Qt.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.Antialiasing)
-    painter.setPen(Qt.NoPen)
-    painter.setBrush(QColor(color))
-    painter.drawEllipse(1, 1, 10, 10)
-    painter.end()
-    return QIcon(pixmap)
-
-
 def star_icon(filled):
     """A five-pointed star: gold if the task is starred, else a gray outline."""
     pixmap = QPixmap(64, 64)
@@ -32,16 +20,22 @@ def star_icon(filled):
 
 
 def line_icon(*strokes):
-    """A gray icon of polylines on a 64 x 64 grid."""
+    """A light gray icon of polylines on a 64 x 64 grid."""
     pixmap = QPixmap(64, 64)
     pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.Antialiasing)
-    painter.setPen(QPen(QColor("#555555"), 5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    painter.setPen(QPen(QColor("#c4c8d0"), 5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
     for stroke in strokes:
         painter.drawPolyline(QPolygonF([QPointF(x, y) for x, y in stroke]))
     painter.end()
     return QIcon(pixmap)
+
+
+def arrow_icon(down):
+    """Down for pull, up for push."""
+    tip, wing = (54, 36) if down else (10, 28)
+    return line_icon([(32, 10), (32, 54)], [(14, wing), (32, tip), (50, wing)])
 
 
 def terminal_icon():

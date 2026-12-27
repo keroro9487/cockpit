@@ -20,6 +20,7 @@ from app.git.ops import (LOG_DATE, LOG_FORMAT, ai_input, change_marks, commit_me
                          rebasing, reword, side_by_side, split_status, stage, stash_apply, stash_drop, stash_push, stashes,
                          unstage)
 from app.widgets.background import Background
+from app.widgets.icons import arrow_icon
 
 AI_TOOL = "claude"
 # No tools, hooks or settings: the diff is untrusted input
@@ -29,20 +30,20 @@ AI_ARGS = ["-p", "--model", "haiku", "--safe-mode", "--tools", "", "--no-session
            "style of the recent commit subjects. Reply with the message only, without quotes or code fences."]
 POLL_MS = 2000
 LOG_LIMIT = 500
-COLORS = {"del": "#ffd7d7", "add": "#d7f5d7", "pad": "#ececec", "gap": "#dde6f0"}
+COLORS = {"del": "#4a2529", "add": "#1e3d2b", "pad": "#22252d", "gap": "#2a3242"}
 MARK_COLORS = {"del": "#d9534f", "add": "#3fa34d", "chg": "#e0a030"}
 LANE_W = 14
-LANE_COLORS = ["#c0392b", "#2471a3", "#229954", "#d68910", "#7d3c98", "#17a589", "#ba4a00", "#2e4053"]
+LANE_COLORS = ["#c0392b", "#2471a3", "#229954", "#d68910", "#7d3c98", "#17a589", "#ba4a00", "#6c7a96"]
 GRAPH_ROLE = Qt.UserRole + 1
 REFS_ROLE = Qt.UserRole + 2
 REF_STYLES = {  # kind: background, border, text, bold
     "head": ("#c0392b", "#922b21", "#ffffff", True),
-    "local": ("#d5f5e3", "#27ae60", "#145a32", False),
-    "remote": ("#d6eaf8", "#2e86c1", "#1b4f72", False),
-    "tag": ("#fcf3cf", "#b7950b", "#7d6608", False),
+    "local": ("#1e3d2b", "#2f8f5b", "#8fe0b4", False),
+    "remote": ("#1f3350", "#3d73b8", "#a5cbff", False),
+    "tag": ("#3d3519", "#8f7a1f", "#f0d877", False),
 }
-STATUS_COLORS = {"M": "#b9770e", "T": "#b9770e", "A": "#1e8449", "D": "#c0392b", "R": "#7d3c98", "C": "#7d3c98",
-                 "??": "#808b96", "U": "#c0392b"}
+STATUS_COLORS = {"M": "#e5a94b", "T": "#e5a94b", "A": "#4cc38a", "D": "#ff6b6b", "R": "#c08be6", "C": "#c08be6",
+                 "??": "#9aa3b2", "U": "#ff6b6b"}
 
 
 class ChangeMap(QWidget):
@@ -162,7 +163,7 @@ class GraphDelegate(QStyledItemDelegate):
             for seg in segments:
                 painter.setPen(QPen(QColor(LANE_COLORS[seg[color_end] % len(LANE_COLORS)]), 2))
                 painter.drawLine(x(seg[0]), y1, x(seg[1]), y2)
-        painter.setPen(QPen(QColor("#222"), 1))
+        painter.setPen(QPen(QColor("#d7dae0"), 1))
         painter.setBrush(QColor(LANE_COLORS[col % len(LANE_COLORS)]))
         painter.drawEllipse(x(col) - 4, mid - 4, 8, 8)
         painter.restore()
@@ -218,7 +219,7 @@ class MessageDialog(QDialog):
         if warning:
             label = QLabel(warning)
             label.setWordWrap(True)
-            label.setStyleSheet("color: #a04000;")
+            label.setStyleSheet("color: #e5a94b;")
             lay.addWidget(label)
         lay.addWidget(self.editor)
         lay.addWidget(buttons)
@@ -344,7 +345,7 @@ class GitPanel(QMainWindow):
 
         # no shortcuts: the keys belong to the terminals
         style = self.style()
-        self.pull_action = QAction(QIcon.fromTheme("go-bottom", style.standardIcon(QStyle.SP_ArrowDown)),
+        self.pull_action = QAction(QIcon.fromTheme("go-bottom", arrow_icon(down=True)),
                                    "&Pull", self, triggered=self.pull,
                                    toolTip="Pull the selected repository (git pull --ff-only)")
         self.commit_action = QAction(QIcon.fromTheme("document-save", style.standardIcon(QStyle.SP_DialogApplyButton)),
@@ -353,7 +354,7 @@ class GitPanel(QMainWindow):
         self.rebase_action = QAction(QIcon.fromTheme("object-rotate-right", style.standardIcon(QStyle.SP_BrowserReload)),
                                      "Re&base…", self, triggered=self.rebase,
                                      toolTip="Rebase the checked-out branch onto another one")
-        self.push_action = QAction(QIcon.fromTheme("go-top", style.standardIcon(QStyle.SP_ArrowUp)),
+        self.push_action = QAction(QIcon.fromTheme("go-top", arrow_icon(down=False)),
                                    "P&ush", self, triggered=self.push,
                                    toolTip="Push the checked-out branch")
         self.git_actions = [self.pull_action, self.commit_action, self.rebase_action, self.push_action]
@@ -685,8 +686,8 @@ class GitPanel(QMainWindow):
             font = it.font(col)
             font.setBold(True)
             it.setFont(col, font)
-            it.setForeground(col, QColor("#333"))
-            it.setBackground(col, QColor("#e4e8ee"))
+            it.setForeground(col, QColor("#d7dae0"))
+            it.setBackground(col, QColor("#272b34"))
         self.files.addTopLevelItem(it)
         it.setFirstColumnSpanned(True)
 
@@ -697,7 +698,7 @@ class GitPanel(QMainWindow):
             it = QTreeWidgetItem([status, name, f"{folder}  ← {old}" if old else folder])
             it.setData(0, Qt.UserRole, (status, path, old, area))
             for col in range(3):
-                it.setForeground(col, QColor(STATUS_COLORS.get(status, "#000")))
+                it.setForeground(col, QColor(STATUS_COLORS.get(status, "#d7dae0")))
                 if status == "U":
                     font = it.font(col)
                     font.setBold(True)

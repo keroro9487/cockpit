@@ -1,14 +1,15 @@
 <!doctype html>
 <meta charset="utf-8">
 <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css">
-<style>html,body,#t{margin:0;height:100%;background:#000}</style>
+<style>html,body,#t{margin:0;height:100%;background:#16181d}</style>
 <div id="t"></div>
 <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
 <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
 <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
 <script src="../../node_modules/@xterm/addon-webgl/lib/addon-webgl.js"></script>
 <script>
-const term = new Terminal({fontFamily: "monospace", fontSize: 16});
+const term = new Terminal({fontFamily: "monospace", fontSize: 16,
+  theme: {background: "#16181d", foreground: "#d7dae0", cursor: "#5b8cff", selectionBackground: "#31436e"}});
 const fit = new FitAddon.FitAddon();
 term.loadAddon(fit);
 term.open(document.getElementById("t"));

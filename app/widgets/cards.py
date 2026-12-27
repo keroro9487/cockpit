@@ -1,0 +1,104 @@
+"""The session rows drawn as cards, and the header above the terminal."""
+from PySide6.QtCore import QRect, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath
+from PySide6.QtWidgets import QLabel, QStyle, QStyledItemDelegate
+
+from app.sessions import session_color
+from app.widgets import theme
+
+
+class SessionDelegate(QStyledItemDelegate):
+    """Draws an item whose text is "name\\nfolder · state", whose foreground is the state's color and whose
+    Qt.UserRole is the worktree."""
+
+    def sizeHint(self, option, index):
+        return QSize(0, 2 * QFontMetrics(option.font).height() + 22)
+
+    def paint(self, painter, option, index):
+        name, _, detail = index.data(Qt.DisplayRole).partition("\n")
+        folder, _, state = detail.partition(" · ")
+        color = index.data(Qt.ForegroundRole).color()
+        selected = option.state & QStyle.State_Selected
+        card = QRectF(option.rect).adjusted(4, 3, -4, -3)
+        shape = QPainterPath()
+        shape.addRoundedRect(card, 8, 8)
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        background = QColor(theme.RAISED if selected or option.state & QStyle.State_MouseOver else theme.SURFACE)
+        painter.fillPath(shape, background)
+        if state.startswith("needs you"):  # stands out from across the room
+            tint = QColor(color)
+            tint.setAlpha(45)
+            painter.fillPath(shape, tint)
+        painter.setClipPath(shape)
+        painter.fillRect(QRectF(card.left(), card.top(), 4, card.height()), QColor(session_color(index.data(Qt.UserRole))))
+        painter.setClipping(False)
+        if selected or state.startswith("needs you"):
+            painter.setPen(QColor(theme.ACCENT) if selected else color)
+            painter.drawPath(shape)
+
+        inner = card.toRect().adjusted(14, 6, -10, -6)
+        height = inner.height() // 2
+        top = QRect(inner.left(), inner.top(), inner.width(), height)
+        bottom = top.translated(0, height)
+        bold = QFont(option.font)
+        bold.setBold(True)
+        painter.setFont(bold)
+        painter.setPen(QColor("#ffffff" if selected else theme.TEXT))
+        painter.drawText(top, Qt.AlignVCenter, QFontMetrics(bold).elidedText(name, Qt.ElideRight, top.width()))
+
+        metrics = QFontMetrics(option.font)
+        state = metrics.elidedText(f"● {state}", Qt.ElideRight, bottom.width() * 2 // 3)
+        painter.setFont(option.font)
+        painter.setPen(color)
+        painter.drawText(bottom, Qt.AlignVCenter | Qt.AlignRight, state)
+        painter.setPen(QColor(theme.MUTED))
+        room = bottom.width() - metrics.horizontalAdvance(state) - 8
+        painter.drawText(bottom, Qt.AlignVCenter, metrics.elidedText(folder, Qt.ElideMiddle, room))
+        painter.restore()
+
+
+class Header(QLabel):
+    """Project and branch as chips, then the session's name, over a line in the session's color.
+    With no session it is a plain label."""
+
+    def __init__(self, text):
+        super().__init__(text)
+        self.setTextFormat(Qt.PlainText)
+        self.setMinimumHeight(38)
+        self.setContentsMargins(10, 0, 0, 0)
+        self.hint, self.session = text, None
+
+    def show_session(self, project, branch, name, color):
+        self.session = project, branch, name, color
+        self.setText(f"{project}  ⎇ {branch}   —   {name}")  # what a screen reader gets
+        self.update()
+
+    def clear_session(self):
+        self.session = None
+        self.setText(self.hint)
+
+    def paintEvent(self, event):
+        if not self.session:
+            return super().paintEvent(event)
+        project, branch, name, color = self.session
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.fillRect(0, self.height() - 2, self.width(), 2, QColor(color))
+        bold = QFont(self.font())
+        bold.setBold(True)
+        x, height = 8, QFontMetrics(bold).height() + 8
+        top = (self.height() - 2 - height) // 2
+        for text, font in ((project, bold), (f"⎇ {branch}", self.font())):
+            box = QRect(x, top, min(QFontMetrics(font).horizontalAdvance(text) + 18, self.width() - x), height)
+            painter.setPen(QColor(theme.BORDER))
+            painter.setBrush(QColor(theme.RAISED))
+            painter.drawRoundedRect(box, 6, 6)
+            painter.setPen(QColor(theme.TEXT))
+            painter.setFont(font)
+            painter.drawText(box, Qt.AlignCenter, QFontMetrics(font).elidedText(text, Qt.ElideRight, box.width() - 10))
+            x = box.right() + 8
+        rest = QRect(x + 4, top, max(0, self.width() - x - 8), height)
+        painter.setPen(QColor(theme.MUTED))
+        painter.setFont(self.font())
+        painter.drawText(rest, Qt.AlignVCenter, QFontMetrics(self.font()).elidedText(name, Qt.ElideRight, rest.width()))

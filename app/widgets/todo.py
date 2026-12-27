@@ -1,15 +1,16 @@
 """The to-do list of the left column."""
 from PySide6.QtCore import QEvent, QSize, Qt
-from PySide6.QtGui import QColor, QKeySequence, QShortcut
+from PySide6.QtGui import QColor, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QStyle,
                                QStyledItemDelegate, QStyleOptionViewItem, QVBoxLayout, QWidget)
 
 from app.cli import todo as cli_todo
+from app.widgets import theme
 from app.widgets.icons import star_icon
 
 
 STAR_ROLE = Qt.UserRole + 1  # Qt.UserRole holds the task id
-STAR_BACKGROUND = "#fff1a8"
+STAR_BACKGROUND = "#4a4020"
 
 
 class TodoDelegate(QStyledItemDelegate):
@@ -60,6 +61,9 @@ class TodoList(QListWidget):
     def __init__(self):
         super().__init__(wordWrap=True)
         self.setDragDropMode(QAbstractItemView.InternalMove)
+        palette = self.palette()
+        palette.setColor(QPalette.Window, QColor(theme.MUTED))  # Fusion outlines the check boxes with a shade of it
+        self.setPalette(palette)
 
     def dropEvent(self, event):
         pos = event.position().toPoint()
@@ -131,8 +135,7 @@ class TodoPanel(QWidget):
             lit = star and not todo["done"]
             item.setData(STAR_ROLE, star)
             item.setData(Qt.BackgroundRole, QColor(STAR_BACKGROUND) if lit else None)
-            # black on the light background, whatever the theme's text color is
-            item.setData(Qt.ForegroundRole, QColor("#999999") if todo["done"] else QColor("black") if lit else None)
+            item.setData(Qt.ForegroundRole, QColor("#858c9b") if todo["done"] else QColor("#ffe58a") if lit else None)
             if todo["id"] == current:
                 self.list.setCurrentItem(item)
         self.list.blockSignals(False)

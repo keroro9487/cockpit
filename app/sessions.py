@@ -20,19 +20,19 @@ COMMIT_PROMPT = ("Commit the current work: stage only the files that belong to i
                  "commit. Do not push. Then list what you committed and what you left out.")
 COMMIT_MODELS = ["haiku", "sonnet", "opus"]  # besides the chat itself
 COMMIT_TOOLS = ",".join(f"Bash(git {c}:*)" for c in ("status", "diff", "log", "add", "commit"))  # nobody to ask
-COLORS = ["#2471a3", "#229954", "#d68910", "#7d3c98", "#17a589", "#c0392b", "#ba4a00", "#2e4053"]
+COLORS = ["#2471a3", "#229954", "#d68910", "#7d3c98", "#17a589", "#c0392b", "#ba4a00", "#6c7a96"]
 
 
 def status_label(entry):
     """(text, color) for the `claude agents --json` entry of one of our Claude processes."""
     status = entry.get("status")
     if status == "waiting":
-        return f"needs you: {entry.get('waitingFor', 'input')}", "#c0392b"
+        return f"needs you: {entry.get('waitingFor', 'input')}", "#ff6b6b"
     if status == "busy":
-        return "working", "#2471a3"
+        return "working", "#5b8cff"
     if status == "idle":
-        return "idle", "#229954"
-    return "starting", "#666666"
+        return "idle", "#4cc38a"
+    return "starting", "#858c9b"
 
 
 def age_label(seconds):
