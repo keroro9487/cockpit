@@ -383,6 +383,16 @@ class GitPanel(QMainWindow):
         self.files.itemDoubleClicked.connect(self.open_in_difftool)
         QTimer(self, interval=POLL_MS, timeout=self.poll).start()
 
+    def restyle(self):
+        """Take on the current theme."""
+        self.pull_action.setIcon(QIcon.fromTheme("go-bottom", arrow_icon(down=True)))
+        self.push_action.setIcon(QIcon.fromTheme("go-top", arrow_icon(down=False)))
+        if self.repo:  # the rows and the diff hold their colors
+            bar = self.diff.left.verticalScrollBar()
+            row = bar.value()
+            self.load_log(keep_selection=True)
+            bar.setValue(row)
+
     def set_repo(self, path):
         """Show the checkout at path, or nothing if it is None."""
         if path != self.repo:

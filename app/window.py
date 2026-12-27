@@ -156,7 +156,8 @@ class Cockpit(QMainWindow):
         before = (*Terminal.font_choice, DiffView.font_choice[1])
         paths = {key: self.settings.value(key, "") for key in ("worktree_dir", "ask_dir", "diff_tool")}
         chosen = self.settings.value("theme", theme.DEFAULT)
-        dialog = SettingsDialog(self, *before, self.set_font, self.settings.value("commit_model", ""), paths, chosen)
+        dialog = SettingsDialog(self, *before, self.set_font, self.settings.value("commit_model", ""), paths, chosen,
+                                self.set_theme)
         if dialog.exec() == QDialog.Accepted:
             self.set_font(*dialog.choice())
             for key, value in zip(("font_family", "font_size", "diff_font_size"), dialog.choice()):
@@ -165,11 +166,24 @@ class Cockpit(QMainWindow):
             for key, edit in dialog.paths.items():
                 self.settings.setValue(key, edit.value())
             self.settings.setValue("theme", dialog.theme.currentText())
-            if dialog.theme.currentText() != chosen:
-                QMessageBox.information(self, "Theme", "Restart Claude Cockpit to use the new theme.")
             self.apply_paths()
         else:
             self.set_font(*before)
+            if dialog.theme.currentText() != chosen:  # it was previewed
+                self.set_theme(chosen)
+
+    def set_theme(self, name):
+        """Switch the running app: what paints itself follows by itself, what holds a color or an icon is redone."""
+        theme.apply(QApplication.instance(), name)
+        self.shell_button.setIcon(terminal_icon())
+        for button, icon in zip(self.command_buttons, (compact_icon, clear_icon)):
+            button.setIcon(icon())
+        self.commit_button.setIcon(commit_icon())
+        self.refresh()  # the session rows
+        self.todos.restyle()
+        self.git.restyle()
+        for terminal in self.findChildren(Terminal):
+            terminal.apply_theme()
 
     def apply_paths(self):
         self.git.diff_tool = self.settings.value("diff_tool", "")
@@ -303,6 +317,8 @@ class Cockpit(QMainWindow):
         self.current = path
         session = self.sessions.get(path)
         self.shell_button.setEnabled(bool(session) and os.path.isdir(path))
+        if session:
+            self.settings.setValue("last", path)
         self.update_tab_keys()  # for no session, or one with tabs already
         self.update_command_buttons()
         if not session:
@@ -332,6 +348,12 @@ class Cockpit(QMainWindow):
         self.update_tab_keys()
         self.update_command_buttons()  # its Claude may just have been started
         self.follow(path)
+
+    def reopen(self):
+        """Go back to the session that was shown last, which resumes its Claude."""
+        path = self.settings.value("last", "")
+        if path in self.sessions and os.path.isdir(path):
+            self.select(path)
 
     def idle(self):
         """Whether the current Claude is at its prompt: in a dialog, the Enter we send would answer it."""
@@ -636,6 +658,7 @@ def main():
     QTimer(app, interval=200, timeout=lambda: None).start()
     window = Cockpit()
     window.show()
+    window.reopen()
     crash.started = True
     sys.exit(app.exec())
 

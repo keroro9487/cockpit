@@ -18,6 +18,9 @@ class TodoDelegate(QStyledItemDelegate):
     def __init__(self, panel):
         super().__init__(panel)
         self.panel = panel
+        self.draw_icons()
+
+    def draw_icons(self):
         self.icons = {filled: star_icon(filled) for filled in (False, True)}
 
     def initStyleOption(self, option, index):
@@ -60,7 +63,10 @@ class TodoList(QListWidget):
     def __init__(self):
         super().__init__(wordWrap=True)
         self.setDragDropMode(QAbstractItemView.InternalMove)
-        palette = self.palette()
+        self.restyle()
+
+    def restyle(self):
+        palette = QPalette()  # only the role set here, the rest stays the app's
         palette.setColor(QPalette.Window, QColor(theme.current.muted))  # Fusion outlines the check boxes with a shade of it
         self.setPalette(palette)
 
@@ -101,6 +107,12 @@ class TodoPanel(QWidget):
         lay.addWidget(QLabel("To do"))
         lay.addWidget(self.entry)
         lay.addWidget(self.list)
+        self.load()
+
+    def restyle(self):
+        """Take on the current theme."""
+        self.list.restyle()
+        self.list.itemDelegate().draw_icons()
         self.load()
 
     def load(self):

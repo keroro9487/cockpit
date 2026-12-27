@@ -503,20 +503,38 @@ def test_worktree_folder_is_asked_for_once(app, monkeypatch, tmp_path):
     assert [argv[-1] for argv in created] == [main_window.os.path.join(folder, "proj", b) for b in ("two", "three")]
 
 
-def test_theme_is_kept_for_the_next_start(app, monkeypatch):
+def test_theme_is_previewed_kept_on_ok_and_restored_on_cancel(app, monkeypatch):
     monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
-    told = []
-    monkeypatch.setattr(main_window.QMessageBox, "information", lambda *args: told.append(args))
     window = main_window.Cockpit()
+    theme = main_window.theme
+    for answer, name, after in ((main_window.QDialog.Accepted, "Nord", "Nord"),
+                                (main_window.QDialog.Rejected, "Dracula", "Nord")):
+        def fill(dialog, name=name, answer=answer):
+            dialog.theme.setCurrentText(name)
+            assert theme.current == theme.from_base16(theme.SCHEMES[name])  # at once
+            return answer
 
-    def fill(dialog):
-        dialog.theme.setCurrentText("Nord")
-        return main_window.QDialog.Accepted
+        monkeypatch.setattr(main_window.SettingsDialog, "exec", fill)
+        window.edit_settings()
+        assert theme.current == theme.from_base16(theme.SCHEMES[after])
+        assert window.settings.value("theme") == after
+    theme.apply(app)  # for the tests that follow
 
-    monkeypatch.setattr(main_window.SettingsDialog, "exec", fill)
-    window.edit_settings()
-    window.edit_settings()  # no change: nothing to say
-    assert window.settings.value("theme") == "Nord" and len(told) == 1
+
+def test_last_session_is_reopened(app, monkeypatch, tmp_path):
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    settings = main_window.QSettings("claude_cockpit", "cockpit")
+    path = str(tmp_path)
+    settings.setValue("sessions", main_window.json.dumps({path: {"id": "1", "name": "a"}}))
+    settings.sync()
+    opened = []
+    monkeypatch.setattr(main_window.Cockpit, "select", lambda self, path, prompt="": opened.append(path))
+    main_window.Cockpit().reopen()
+    assert opened == []  # nothing was shown yet
+    settings.setValue("last", path)
+    settings.sync()
+    main_window.Cockpit().reopen()
+    assert opened == [path]
 
 
 @pytest.mark.parametrize("name", main_window.theme.NAMES)

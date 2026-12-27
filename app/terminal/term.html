@@ -12,7 +12,7 @@ const term = new Terminal({fontFamily: "monospace", fontSize: 16});
 const fit = new FitAddon.FitAddon();
 term.loadAddon(fit);
 term.open(document.getElementById("t"));
-// called by the app once the page is there
+// called by the app once the page is there, and when the theme changes
 function setTheme(theme) {
   term.options.theme = theme;
   document.body.style.background = theme.background;

@@ -39,14 +39,15 @@ cd cockpit
   `<worktree folder>/<project>/<branch>`; the app asks for the folder the first time. With the branch left empty, it runs in the repository folder.
   A worktree has one session: where there is one already, the button reads **Go to Session**.
 - **Terminal** opens a shell (PowerShell on Windows) in the session's worktree.
-- Closing the app stops Claude. Picking the session again resumes the conversation.
+- Closing the app stops Claude. Picking the session again resumes the conversation, and the app opens on the session
+  you were on last.
 - Alt+Up / Down switch sessions, Alt+Left / Right switch tabs, Alt+J jumps to the next session that needs you.
 - Ctrl+Shift+C / V copy and paste.
 - Errors are logged to `~/.local/state/claude_cockpit/cockpit.log`.
 
 ## Settings
 
-**Appearance** has the theme (applies after a restart) and the code font, with one size for the terminals and one for the diff and commit message. **Git** has the diff tool and the model of AI Commit.
+**Appearance** has the theme and the code font, with one size for the terminals and one for the diff and commit message. **Git** has the diff tool and the model of AI Commit.
 
 | Section | Setting | Empty means |
 |---|---|---|

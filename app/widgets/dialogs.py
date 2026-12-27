@@ -84,15 +84,16 @@ class PathEdit(QWidget):
 
 class SettingsDialog(QDialog):
     """The theme, the code font and its sizes, the model of AI Commit, the folders and the diff tool.
-    changed(family, size, diff_size) is called on every font change, to preview it."""
+    changed(family, size, diff_size) is called on every font change and themed(name) on every theme picked, to preview
+    them."""
 
-    def __init__(self, parent, family, size, diff_size, changed, commit_model, paths, theme_name):
+    def __init__(self, parent, family, size, diff_size, changed, commit_model, paths, theme_name, themed):
         super().__init__(parent)
         self.setWindowTitle("Settings")
         self.theme = QComboBox()
         self.theme.addItems(theme.NAMES)
         self.theme.setCurrentText(theme_name)
-        self.theme.setToolTip("Applies after a restart")
+        self.theme.currentTextChanged.connect(themed)
         self.family = QFontComboBox()
         self.family.setFontFilters(QFontComboBox.MonospacedFonts)
         # "monospace" is an alias, show the font behind it
