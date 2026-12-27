@@ -415,9 +415,8 @@ def test_todo_drag_and_star_click(app):
     panel.show()
     delegate, index = panel.list.itemDelegate(), panel.list.indexFromItem(panel.list.item(1))
     option = QStyleOptionViewItem()
-    option.initFrom(panel.list)
+    panel.list.initViewItemOption(option)  # as the view fills it: a hand-made one puts the star elsewhere
     option.widget, option.rect = panel.list, panel.list.visualItemRect(panel.list.item(1))
-    option.features |= QStyleOptionViewItem.HasCheckIndicator
     pos = delegate.star_rect(option, index).center()
     for starred in (True, False):
         QTest.mouseClick(panel.list.viewport(), main_window.Qt.LeftButton, pos=pos)
