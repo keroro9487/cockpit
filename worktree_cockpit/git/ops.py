@@ -64,6 +64,32 @@ def worktrees(repo):
     return result
 
 
+def unfinished(repos):
+    """Work that is only on this machine, in the worktrees and local branches of repos, as
+    [(repo, path, branch, changed files, unpushed commits)]; path is None for a branch that no worktree has."""
+    result = []
+    for repo in repos:
+        remote = bool(git(repo, "remote").strip())  # without one, every commit would count as unpushed
+
+        def unpushed(path, ref):
+            return int(git(path, "rev-list", "--count", ref, "--not", "--remotes", "--").strip() or 0) if remote else 0
+
+        checked_out = set()
+        for path, branch in worktrees(repo):
+            checked_out.add(branch)
+            status = git(path, "--no-optional-locks", "status", "--porcelain=v1", "-z", "-uall")
+            row = (repo, path, branch, len(parse_name_status(status, porcelain=True)), unpushed(path, "HEAD"))
+            if row[3] or row[4]:
+                result.append(row)
+        heads = git(repo, "for-each-ref", "--format=%(refname:short)%09%(upstream:track)", "refs/heads")
+        for line in heads.splitlines():
+            branch, _, track = line.partition("\t")
+            # "[gone]": the remote branch was deleted, as after a merged pull request
+            if branch not in checked_out and track != "[gone]" and (count := unpushed(repo, f"refs/heads/{branch}")):
+                result.append((repo, None, branch, 0, count))
+    return result
+
+
 def parse_log(text):
     commits = []
     for rec in text.split("\x1e"):

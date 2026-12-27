@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, 
 
 from worktree_cockpit import crash
 from worktree_cockpit.cli import new as cli_new
-from worktree_cockpit.git.ops import main_checkout
+from worktree_cockpit.git.ops import main_checkout, unfinished
 from worktree_cockpit.git.pane import DiffView, GitPanel
 from worktree_cockpit.sessions import (ASK_DIR, COMMIT_PROMPT, COMMIT_TOOLS, age_label, branch_of, checkout_for, checkout_of,
                       claude_argv, has_transcript, session_color, shell_argv, status_label, worktree_command)
@@ -23,7 +23,7 @@ from worktree_cockpit.terminal.terminal import DEFAULT_FONT, Terminal
 from worktree_cockpit.widgets import theme
 from worktree_cockpit.widgets.background import Background
 from worktree_cockpit.widgets.cards import Header, SessionDelegate
-from worktree_cockpit.widgets.dialogs import SettingsDialog, SuggestionDialog
+from worktree_cockpit.widgets.dialogs import SettingsDialog, SuggestionDialog, UnfinishedDialog
 from worktree_cockpit.widgets.icons import clear_icon, commit_icon, compact_icon, terminal_icon
 from worktree_cockpit.widgets.session_form import SessionForm
 from worktree_cockpit.widgets.todo import TodoPanel
@@ -50,6 +50,7 @@ class Cockpit(QMainWindow):
         self.ask = None  # Terminal of the side chat, the same for every session
         self.ask_id = self.settings.value("ask", "") or str(uuid.uuid4())
         self.asking = False  # a suggested session is on screen
+        self.finder = Background(self)  # looks for unfinished work when the list is asked for
         Terminal.font_choice = (self.settings.value("font_family", DEFAULT_FONT),
                                 int(self.settings.value("font_size", 16)))
         family, size = Terminal.font_choice
@@ -137,6 +138,9 @@ class Cockpit(QMainWindow):
         restart = toolbar.addAction("Restart")
         restart.setToolTip("Close the app and start it again, on the same session")
         restart.triggered.connect(self.restart)
+        unfinished_action = toolbar.addAction("Unfinished work")
+        unfinished_action.setToolTip("Uncommitted or unpushed work in any repository used here")
+        unfinished_action.triggered.connect(self.show_unfinished)
         self.addToolBar(toolbar)
         self.setContextMenuPolicy(Qt.NoContextMenu)  # a right click could hide the toolbar for good
 
@@ -204,6 +208,44 @@ class Cockpit(QMainWindow):
             self.lister.start("claude", ["agents", "--json"])
         self.take_request()
         self.todos.load()  # a Claude may have changed it
+
+    # ------------------------------------------------------------ unfinished work
+
+    def session_at(self, path):
+        """The key of the session in that worktree, None if it has none."""
+        if not path:
+            return None
+        wanted = os.path.normcase(os.path.realpath(path))  # Windows paths differ in case and slashes
+        return next((s for s in self.sessions if os.path.normcase(os.path.realpath(s)) == wanted), None)
+
+    def show_unfinished(self):
+        def show(rows):
+            dialog = UnfinishedDialog(self, [(*row, self.session_at(row[1])) for row in rows])
+            if dialog.exec() == QDialog.Accepted and dialog.choice():
+                self.go_to(*dialog.choice())
+
+        self.statusBar().showMessage("Looking for unfinished work…", 3000)
+        repos = self.repos()  # reads the settings, so not in the thread
+        self.finder.run(lambda: unfinished(repos), show)
+
+    def go_to(self, repo, path, branch, _changed, _unpushed, session):
+        """Show a row of the unfinished work. Looking at it starts no Claude."""
+        if session:
+            self.filter.clear()
+            self.select(session)
+            return
+        self.form.select_repo(repo)
+        if not path:  # no worktree to look at: the form is ready to make one
+            self.form.branch.setCurrentText(branch)
+            return
+        self.list.blockSignals(True)
+        self.list.setCurrentItem(None)
+        self.list.blockSignals(False)
+        self.show_session(None)
+        self.git.set_repo(path)
+        self.header.show_session(os.path.basename(repo), branch, "no session", session_color(path))
+        if path != repo:  # the form takes a branch for a worktree; the repository folder is the one without
+            self.form.branch.setCurrentText(branch)
 
     def on_listed(self, code, _status):
         try:

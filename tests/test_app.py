@@ -593,3 +593,35 @@ def test_folders_saved_under_the_old_name_are_moved(monkeypatch, tmp_path):
     rename.move()
     assert cli_new.folder("~/.local/state").endswith("worktree_cockpit")
     assert (tmp_path / ".local/state/worktree_cockpit/todos.json").read_text() == "[]" and not old.exists()
+
+
+def test_unfinished_work_without_a_session_is_listed_and_shown(app, monkeypatch, tmp_path):
+    def git(path, *args):
+        subprocess.run(["git", "-C", path, "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True,
+                       capture_output=True)
+
+    origin, repo, other = (str(tmp_path / name) for name in ("origin", "repo", "other"))
+    subprocess.run(["git", "init", "-q", "--bare", origin], check=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+    git(repo, "commit", "--allow-empty", "-m", "first")
+    git(repo, "remote", "add", "origin", origin)
+    git(repo, "push", "-q", "-u", "origin", "main")
+    assert main_window.unfinished([repo]) == []
+    git(repo, "branch", "merged")
+    git(repo, "worktree", "add", "-q", "-b", "left", other)
+    git(other, "commit", "--allow-empty", "-m", "on left")
+    (tmp_path / "other" / "new.txt").write_text("x\n")
+    git(repo, "branch", "parked", "left")
+    rows = main_window.unfinished([repo])
+    assert [row[2:] for row in rows] == [("left", 1, 1), ("parked", 0, 1)] and rows[1][1] is None
+
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    window = main_window.Cockpit()
+    window.form.add_repo(repo)
+    window.go_to(*rows[0], None)
+    assert os.path.samefile(window.git.repo, other) and window.current is None and not window.terminals
+    assert "left" in window.header.text()
+    window.sessions = {os.path.realpath(other): {"id": "1", "name": "A"}}
+
+    dialog = main_window.UnfinishedDialog(window, [(*row, window.session_at(row[1])) for row in rows])
+    assert dialog.choice()[2] == "parked"  # without a session first

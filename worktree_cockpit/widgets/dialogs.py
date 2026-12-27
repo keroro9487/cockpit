@@ -1,10 +1,11 @@
-"""The dialogs: a suggested session, and the settings."""
+"""The dialogs: a suggested session, the unfinished work, and the settings."""
 import os
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QFontInfo
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFontComboBox, QFormLayout,
-                               QGroupBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget)
+                               QGroupBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox, QTreeWidget,
+                               QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from worktree_cockpit.sessions import ASK_DIR, COMMIT_MODELS, checkout_for
 from worktree_cockpit.widgets import theme
@@ -44,6 +45,41 @@ class SuggestionDialog(QDialog):
         self.buttons.button(QDialogButtonBox.Ok).setText("Go to Session" if exists else "OK")
         note = "This worktree already has a session. Not sent" if exists else "First message"
         self.message.setText(f"{note}: {self.prompt}")
+
+
+class UnfinishedDialog(QDialog):
+    """Uncommitted and unpushed work, a row per worktree or branch: those without a session first."""
+
+    def __init__(self, parent, rows):
+        super().__init__(parent)
+        self.setWindowTitle("Unfinished work")
+        self.resize(900, 450)
+        self.tree = QTreeWidget(rootIsDecorated=False)
+        self.tree.setHeaderLabels(["Repository", "Branch", "Changed files", "Unpushed commits", "Session"])
+        for row in sorted(rows, key=lambda row: bool(row[5])):
+            repo, path, branch, changed, unpushed, session = row
+            where = "yes" if session else "none" if path else "none, no worktree"
+            item = QTreeWidgetItem([os.path.basename(repo), branch, str(changed or ""), str(unpushed or ""), where])
+            item.setData(0, Qt.UserRole, row)
+            item.setToolTip(0, path or repo)
+            self.tree.addTopLevelItem(item)
+        for column in range(self.tree.columnCount()):
+            self.tree.resizeColumnToContents(column)
+        self.tree.setCurrentItem(self.tree.topLevelItem(0))
+        self.tree.itemActivated.connect(lambda *_: self.accept())
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        buttons.rejected.connect(self.reject)
+        if rows:
+            buttons.addButton("Show", QDialogButtonBox.AcceptRole).clicked.connect(self.accept)
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel("Uncommitted or unpushed work:" if rows else "Everything is committed and pushed."))
+        lay.addWidget(self.tree)
+        lay.addWidget(buttons)
+
+    def choice(self):
+        """The selected row, None if there is none."""
+        item = self.tree.currentItem()
+        return item and item.data(0, Qt.UserRole)
 
 
 class PathEdit(QWidget):
