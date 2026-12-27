@@ -134,6 +134,9 @@ class Cockpit(QMainWindow):
 
         toolbar = QToolBar(movable=False)
         toolbar.addAction("Settings…").triggered.connect(self.edit_settings)
+        restart = toolbar.addAction("Restart")
+        restart.setToolTip("Close the app and start it again, on the same session")
+        restart.triggered.connect(self.restart)
         self.addToolBar(toolbar)
         self.setContextMenuPolicy(Qt.NoContextMenu)  # a right click could hide the toolbar for good
 
@@ -631,6 +634,12 @@ class Cockpit(QMainWindow):
         self.statusBar().showMessage(f"{title}…")
         proc.start(argv[0], argv[1:])
         proc.closeWriteChannel()
+
+    def restart(self):
+        """Quit, asking as closing does, and start the app again: it reopens the session shown now."""
+        if self.close():
+            self.settings.sync()  # the new process reads them
+            QProcess.startDetached(sys.executable, sys.argv)
 
     def closeEvent(self, event):
         busy = [s["name"] for path, s in self.sessions.items()

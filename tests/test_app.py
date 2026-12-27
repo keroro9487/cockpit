@@ -333,6 +333,16 @@ def test_close_asks_while_claude_is_not_finished(two, monkeypatch, answer, close
     assert window.close() is closes
 
 
+@pytest.mark.parametrize("answer, restarts", [("Yes", True), ("No", False)])
+def test_restart_starts_the_app_again_unless_quitting_is_refused(two, monkeypatch, answer, restarts):
+    window, _ = two
+    monkeypatch.setattr(main_window.QMessageBox, "question", lambda *a: getattr(main_window.QMessageBox, answer))
+    started = []
+    monkeypatch.setattr(main_window.QProcess, "startDetached", lambda *a: started.append(a))
+    window.restart()
+    assert started == ([(main_window.sys.executable, main_window.sys.argv)] if restarts else [])
+
+
 def test_side_chat_starts_on_click_and_is_resumed(app, monkeypatch, tmp_path):
     monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
     monkeypatch.setattr(main_window, "ASK_DIR", str(tmp_path / "ask"))

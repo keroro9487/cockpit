@@ -40,7 +40,7 @@ cd cockpit
   A worktree has one session: where there is one already, the button reads **Go to Session**.
 - **Terminal** opens a shell (PowerShell on Windows) in the session's worktree.
 - Closing the app stops Claude. Picking the session again resumes the conversation, and the app opens on the session
-  you were on last.
+  you were on last. **Restart** in the toolbar does both, to pick up a new version of the app.
 - Alt+Up / Down switch sessions, Alt+Left / Right switch tabs, Alt+J jumps to the next session that needs you.
 - Ctrl+Shift+C / V copy and paste.
 - Errors are logged to `~/.local/state/claude_cockpit/cockpit.log`.
