@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, 
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter,
                                QStackedWidget, QTabBar, QTabWidget, QToolBar, QVBoxLayout, QWidget)
 
+from app import crash
 from app.cli import new as cli_new
 from app.git.ops import main_checkout
 from app.git.pane import GitPanel
@@ -42,6 +43,7 @@ class Cockpit(QMainWindow):
         self.since = {}  # worktree -> (status of its Claude, when it was first seen)
         self.current = None
         self.follower = Background(self)
+        self.followed = 0  # follow() calls that did not wait: what was asked for before the last one is out of date
         self.mains = {}  # checkout -> name of its repository, which does not change
         self.ask = None  # Terminal of the side chat, the same for every session
         self.ask_id = self.settings.value("ask", "") or str(uuid.uuid4())
@@ -432,6 +434,9 @@ class Cockpit(QMainWindow):
     def follow(self, path, later=False):
         """Point the header and git pane at where path's Claude is; later asks git without blocking the window."""
         cwd = (self.live(path) or {}).get("cwd", path)
+        if not later:  # not for later ones: a git slower than the poll would then never be shown
+            self.followed += 1
+        asked = self.followed
 
         def look():
             repo = checkout_of(cwd)
@@ -442,7 +447,8 @@ class Cockpit(QMainWindow):
             return repo, branch_of(repo), self.mains[repo]
 
         def show(found):
-            if path != self.current or path not in self.sessions:  # switched while git was running
+            # switched while git was running, perhaps away and back to a newer answer
+            if asked != self.followed or path != self.current or path not in self.sessions:
                 return
             repo, branch, name = found
             self.git.set_repo(repo)
@@ -622,5 +628,6 @@ def main():
     QTimer(app, interval=200, timeout=lambda: None).start()
     window = Cockpit()
     window.show()
+    crash.started = True
     sys.exit(app.exec())
 

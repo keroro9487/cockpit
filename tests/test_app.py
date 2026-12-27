@@ -1,5 +1,6 @@
 import glob
 import subprocess
+import sys
 import time
 from types import SimpleNamespace
 
@@ -9,7 +10,7 @@ from PySide6.QtGui import QAction
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialogButtonBox, QStyleOptionViewItem
 
-from app import sessions
+from app import crash, sessions
 from app import window as main_window
 from app.cli import new as cli_new
 from app.cli import todo as cli_todo
@@ -88,6 +89,38 @@ def test_header_follows_a_branch_switch_in_the_background(app, monkeypatch, tmp_
     subprocess.run(["git", "-C", repo, "symbolic-ref", "HEAD", "refs/heads/other"], check=True)
     window.refresh()
     wait_for(app, lambda: "⎇ other" in window.header.text())
+
+
+def test_a_late_background_answer_does_not_undo_a_newer_one(app, monkeypatch, tmp_path):
+    repo = str(tmp_path / "fresh")
+    subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    window = main_window.Cockpit()
+    window.sessions = {repo: {"id": "1", "name": "A"}}
+    window.current = repo
+    late = []
+    monkeypatch.setattr(window.follower, "run", lambda work, then: late.append((then, work())))
+    window.follow(repo, later=True)  # asked while on main, answered below
+    subprocess.run(["git", "-C", repo, "symbolic-ref", "HEAD", "refs/heads/other"], check=True)
+    window.follow(repo)
+    then, found = late[0]
+    then(found)
+    assert "⎇ other" in window.header.text()
+
+
+def test_uncaught_errors_are_logged_and_told_only_at_startup(monkeypatch):
+    told = []
+    monkeypatch.setattr(crash, "tell", told.append)
+    for started in (False, True):
+        monkeypatch.setattr(crash, "started", started)
+        try:
+            raise ValueError(f"started={started}")
+        except ValueError:
+            crash.on_error(*sys.exc_info())
+    with open(crash.log_path(), encoding="utf-8") as f:
+        log = f.read()
+    assert "ValueError: started=False" in log and "ValueError: started=True" in log
+    assert len(told) == 1 and "started=False" in told[0]
 
 
 def test_sessions_are_kept_and_nothing_runs_until_picked(app, monkeypatch, tmp_path):

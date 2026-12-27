@@ -42,6 +42,7 @@ cd cockpit
 - Closing the app stops Claude. Picking the session again resumes the conversation.
 - Alt+Up / Down switch sessions, Alt+Left / Right switch tabs, Alt+J jumps to the next session that needs you.
 - Ctrl+Shift+C / V copy and paste.
+- Errors are logged to `~/.local/state/claude_cockpit/cockpit.log`.
 
 ## Settings
 
@@ -67,6 +68,7 @@ The diff tool is for double-clicking a file in the git pane. It is a command tha
 | Path | Content |
 |---|---|
 | `app/window.py` | the main window |
+| `app/crash.py` | logs uncaught errors |
 | `app/sessions.py` | what a session runs: command lines, checkout, status |
 | `app/widgets/` | to-do list, new-session form, dialogs, icons |
 | `app/git/` | the git pane |
