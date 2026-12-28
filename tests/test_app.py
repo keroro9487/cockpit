@@ -6,8 +6,8 @@ import time
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import QSettings
-from PySide6.QtGui import QAction
+from PySide6.QtCore import QPoint, QPointF, QSettings
+from PySide6.QtGui import QAction, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialogButtonBox, QStyleOptionViewItem
 
@@ -418,7 +418,8 @@ def test_side_chat_starts_on_click_and_is_resumed(app, monkeypatch, tmp_path):
         def __init__(self, cwd, argv):
             super().__init__()
             started.append((cwd, argv[2]))
-            self.pty = type("P", (), {"exited": False, "pid": 7, "alt_key": type("S", (), {"connect": print})})
+            self.pty = type("P", (), {"exited": False, "pid": 7, "alt_key": type("S", (), {"connect": print}),
+                                     "zoomed": type("S", (), {"connect": print})})
 
         def dispose(self):
             self.deleteLater()
@@ -506,11 +507,14 @@ def test_font_setting_is_kept_on_ok_and_restored_on_cancel(app, monkeypatch, tmp
     monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
     monkeypatch.setattr(main_window.Terminal, "font_choice", main_window.Terminal.font_choice)
     monkeypatch.setattr(main_window.DiffView, "font_choice", main_window.DiffView.font_choice)
+    monkeypatch.setattr(main_window.GitPanel, "font_size", main_window.GitPanel.font_size)
+    main_window.theme.apply(app)  # its style sheet changes how a font reaches the widgets of a pane
     window = main_window.Cockpit()
     for answer, size in ((main_window.QDialog.Accepted, 20), (main_window.QDialog.Rejected, 30)):
         def fill(dialog, size=size, answer=answer):
             dialog.size.setValue(size)
             dialog.diff_size.setValue(size - 8)
+            dialog.git_size.setValue(size - 6)
             return answer
 
         monkeypatch.setattr(main_window.SettingsDialog, "exec", fill)
@@ -519,6 +523,38 @@ def test_font_setting_is_kept_on_ok_and_restored_on_cancel(app, monkeypatch, tmp
     assert int(window.settings.value("font_size")) == 20
     assert window.git.diff.left.font().pixelSize() == 12
     assert int(window.settings.value("diff_font_size")) == 12
+    for widget in (window.git.log, window.git.log.header(), window.git.files, window.git.details):
+        assert widget.font().pixelSize() == 14
+    assert int(window.settings.value("git_font_size")) == 14
+
+
+def test_ctrl_wheel_changes_the_font_of_the_pane_under_the_mouse(app, monkeypatch):
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    monkeypatch.setattr(main_window.Terminal, "font_choice", ("Consolas", 16))
+    monkeypatch.setattr(main_window.DiffView, "font_choice", main_window.DiffView.font_choice)
+    monkeypatch.setattr(main_window.GitPanel, "font_size", main_window.GitPanel.font_size)
+    main_window.theme.apply(app)
+    window = main_window.Cockpit()
+    git, diff = main_window.GitPanel.font_size, main_window.DiffView.font_choice[1]
+
+    def wheel(widget, turn, keys=main_window.Qt.ControlModifier):
+        point = QPointF(5, 5)
+        app.sendEvent(widget, QWheelEvent(point, point, QPoint(), QPoint(0, turn), main_window.Qt.NoButton, keys,
+                                          main_window.Qt.NoScrollPhase, False))
+
+    wheel(window.git.log.viewport(), 120)
+    wheel(window.git.log.viewport(), 120, main_window.Qt.NoModifier)  # scrolls only
+    assert window.git.log.font().pixelSize() == git + 1
+    assert int(window.settings.value("git_font_size")) == git + 1
+
+    wheel(window.git.diff.right.viewport(), -120)
+    assert window.git.diff.right.font().pixelSize() == diff - 1
+    assert int(window.settings.value("diff_font_size")) == diff - 1
+    assert main_window.GitPanel.font_size == git + 1
+
+    window.zoom_font("font_size", 100)  # what a terminal reports, held within the range of the settings
+    assert main_window.Terminal.font_choice[1] == 40
+    assert int(window.settings.value("diff_font_size")) == diff - 1
 
 
 @pytest.mark.parametrize("seen, pushed", [(True, True), (False, False)])

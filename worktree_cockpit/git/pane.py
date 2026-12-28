@@ -6,7 +6,7 @@ import shutil
 import sys
 import tempfile
 
-from PySide6.QtCore import (QProcess, QProcessEnvironment, QRect, QTimer, Qt)
+from PySide6.QtCore import (QEvent, QProcess, QProcessEnvironment, QRect, QTimer, Qt, Signal)
 from PySide6.QtGui import (QAction, QBrush, QColor, QFont, QFontMetrics, QIcon, QPainter, QPalette, QPen,
                            QTextBlockFormat, QTextCursor)
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView, QInputDialog,
@@ -283,6 +283,8 @@ class GitPanel(QMainWindow):
     """Log, changed files, diff and stashes of one repository, with the git actions. Follows set_repo()."""
 
     diff_tool = ""  # command of the settings
+    font_size = 12  # pixels, of everything but the diff and commit messages
+    zoomed = Signal(str, int)  # Ctrl + mouse wheel: the setting of the size, and +1 or -1
 
     def __init__(self):
         super().__init__()
@@ -387,8 +389,27 @@ class GitPanel(QMainWindow):
         self.files.currentItemChanged.connect(self.on_file)
         self.files.itemSelectionChanged.connect(self.update_index_buttons)
         self.update_index_buttons()
+        self.apply_font()
         self.files.itemDoubleClicked.connect(self.open_in_difftool)
         QTimer(self, interval=POLL_MS, timeout=self.poll).start()
+        # every widget: a list or a text view would take the wheel for itself
+        for widget in (self, *self.findChildren(QWidget)):
+            widget.installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Wheel and event.modifiers() & Qt.ControlModifier:
+            turn = event.angleDelta().y()
+            if turn:
+                diff = obj is self.diff or self.diff.isAncestorOf(obj)
+                self.zoomed.emit("diff_font_size" if diff else "git_font_size", 1 if turn > 0 else -1)
+            return True
+        return super().eventFilter(obj, event)
+
+    def apply_font(self):
+        font = QFont(self.font())
+        font.setPixelSize(self.font_size)
+        self.setFont(font)
+        self.log.resizeColumnToContents(3)  # the date
 
     def restyle(self):
         """Take on the current theme."""

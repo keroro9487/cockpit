@@ -8,7 +8,7 @@ import time
 import uuid
 
 from PySide6.QtCore import QEvent, QProcess, QSettings, Qt, QTimer
-from PySide6.QtGui import QAction, QColor, QKeySequence, QShortcut
+from PySide6.QtGui import QAction, QColor, QFontInfo, QKeySequence, QShortcut
 from PySide6.QtQuickWidgets import QQuickWidget
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter,
@@ -25,7 +25,8 @@ from worktree_cockpit.terminal.terminal import DEFAULT_FONT, Terminal
 from worktree_cockpit.widgets import theme
 from worktree_cockpit.widgets.background import Background
 from worktree_cockpit.widgets.cards import Header, SessionDelegate
-from worktree_cockpit.widgets.dialogs import CleanUpDialog, SettingsDialog, SuggestionDialog, UnfinishedDialog
+from worktree_cockpit.widgets.dialogs import (MAX_FONT_SIZE, MIN_FONT_SIZE, CleanUpDialog, SettingsDialog,
+                                              SuggestionDialog, UnfinishedDialog)
 from worktree_cockpit.widgets.icons import (clean_up_icon, clear_icon, commit_icon, compact_icon, plus_icon,
                                             restore_icon, save_icon, terminal_icon, unfinished_icon)
 from worktree_cockpit.widgets.session_form import SessionForm
@@ -62,6 +63,7 @@ class Cockpit(QMainWindow):
                                 int(self.settings.value("font_size", 16)))
         family, size = Terminal.font_choice
         DiffView.font_choice = (family, int(self.settings.value("diff_font_size", size)))
+        GitPanel.font_size = int(self.settings.value("git_font_size", QFontInfo(QApplication.font()).pixelSize()))
         for stale in glob.glob(os.path.join(cli_new.REQUESTS, "*.json")):  # sent while the app was closed
             os.remove(stale)
 
@@ -142,6 +144,7 @@ class Cockpit(QMainWindow):
 
         self.git = GitPanel()
         self.git.diff_tool = self.settings.value("diff_tool", "")
+        self.git.zoomed.connect(self.zoom_font)
         self.git.set_repo(None)
         self.git.centralWidget().setEnabled(False)
 
@@ -183,14 +186,14 @@ class Cockpit(QMainWindow):
     # ------------------------------------------------------------ settings
 
     def edit_settings(self):
-        before = (*Terminal.font_choice, DiffView.font_choice[1])
+        before = (*Terminal.font_choice, DiffView.font_choice[1], GitPanel.font_size)
         paths = {key: self.settings.value(key, "") for key in ("worktree_dir", "ask_dir", "diff_tool")}
         chosen = self.settings.value("theme", theme.DEFAULT)
         dialog = SettingsDialog(self, *before, self.set_font, self.settings.value("commit_model", ""), paths, chosen,
                                 self.set_theme)
         if dialog.exec() == QDialog.Accepted:
             self.set_font(*dialog.choice())
-            for key, value in zip(("font_family", "font_size", "diff_font_size"), dialog.choice()):
+            for key, value in zip(("font_family", "font_size", "diff_font_size", "git_font_size"), dialog.choice()):
                 self.settings.setValue(key, value)
             self.settings.setValue("commit_model", dialog.commit_model.currentData())
             for key, edit in dialog.paths.items():
@@ -222,11 +225,22 @@ class Cockpit(QMainWindow):
     def apply_paths(self):
         self.git.diff_tool = self.settings.value("diff_tool", "")
 
-    def set_font(self, family, size, diff_size):
+    def set_font(self, family, size, diff_size, git_size):
         Terminal.font_choice = (family, size)
         DiffView.font_choice = (family, diff_size)
+        GitPanel.font_size = git_size
+        self.git.apply_font()
         for widget in (*self.findChildren(Terminal), *self.findChildren(DiffView)):
             widget.apply_font()
+
+    def zoom_font(self, key, step):
+        """Ctrl + mouse wheel: one size up or down, kept at once."""
+        sizes = {"font_size": Terminal.font_choice[1], "diff_font_size": DiffView.font_choice[1],
+                 "git_font_size": GitPanel.font_size}
+        sizes[key] = min(MAX_FONT_SIZE, max(MIN_FONT_SIZE, sizes[key] + step))
+        self.set_font(Terminal.font_choice[0], *sizes.values())
+        for name, size in sizes.items():  # all of them: an unsaved diff size would follow the terminals' one
+            self.settings.setValue(name, size)
 
     # ------------------------------------------------------------ session list
 
@@ -524,6 +538,7 @@ class Cockpit(QMainWindow):
     def wire_keys(self, terminal):
         """A focused terminal takes Alt keys before any shortcut, so it reports them itself."""
         terminal.pty.alt_key.connect(lambda key: self.on_key(terminal, key))
+        terminal.pty.zoomed.connect(lambda step: self.zoom_font("font_size", step))
 
     def on_key(self, terminal, key):
         if key == "ArrowUp":

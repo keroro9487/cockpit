@@ -56,7 +56,7 @@ cd cockpit
 
 ## Settings
 
-**Appearance** has the theme and the code font, with one size for the terminals and one for the diff and commit message. **Git** has the diff tool and the model of AI Commit.
+**Appearance** has the theme and the code font, with one size for the terminals and one for the diff and commit message, and the font size of the rest of the git pane. Ctrl + mouse wheel over a terminal, the diff or the git pane changes its size too. **Git** has the diff tool and the model of AI Commit.
 
 | Section | Setting | Empty means |
 |---|---|---|

@@ -37,6 +37,7 @@ class Pty(QObject):
     received = Signal(str)  # base64; a signal named "output" never reached the page
     ended = Signal()  # the command finished by itself
     alt_key = Signal(str)  # a key the app takes: the DOM code, pressed with Alt
+    zoomed = Signal(int)  # Ctrl + mouse wheel: +1 for a larger font, -1 for a smaller one
 
     def __init__(self, cwd, argv, parent=None):
         super().__init__(parent)
@@ -77,6 +78,10 @@ class Pty(QObject):
     @Slot(str)
     def alt(self, key):
         self.alt_key.emit(key)
+
+    @Slot(int)
+    def zoom(self, step):
+        self.zoomed.emit(step)
 
     @Slot(str)
     def copy(self, text):

@@ -54,6 +54,13 @@ new QWebChannel(qt.webChannelTransport, ch => {
     }
     return false;
   });
+  // Ctrl + wheel sizes the font; taken first, or a program that takes the mouse, like Claude, would scroll
+  addEventListener("wheel", e => {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.deltaY) pty.zoom(e.deltaY < 0 ? 1 : -1);
+  }, {capture: true, passive: false});
   // select to copy, right click to paste; a program that takes the mouse, like Claude, does both itself
   addEventListener("mouseup", e => { if (e.button === 0) pty.copy(term.getSelection()); });
   addEventListener("contextmenu", e => {
