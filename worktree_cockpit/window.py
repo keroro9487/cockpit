@@ -9,6 +9,7 @@ import uuid
 
 from PySide6.QtCore import QProcess, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QKeySequence, QShortcut
+from PySide6.QtQuickWidgets import QQuickWidget
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter,
                                QStackedWidget, QTabBar, QTabWidget, QToolBar, QVBoxLayout, QWidget)
@@ -39,6 +40,9 @@ class Cockpit(QMainWindow):
         super().__init__()
         self.setWindowTitle("Worktree Cockpit")
         self.resize(1900, 1050)
+        # The first terminal would have Qt close the window and make it anew, to draw it on the GPU: a flash.
+        # With this in it, the window is made that way from the start
+        QQuickWidget(self).hide()
         self.settings = QSettings("worktree_cockpit", "cockpit")
         # worktree -> {"id": conversation, "name"}; one session per worktree, kept across restarts
         self.sessions = json.loads(self.settings.value("sessions", "{}"))

@@ -27,7 +27,10 @@ def child_env():
         for name in PARENT_SESSION:
             env.pop(name, None)
     # the left arrow would leave the session for the list of all sessions
-    return {**env, "TERM": "xterm-256color", "CLAUDE_CODE_DISABLE_AGENT_VIEW": "1"}
+    # Claude does not recognise this terminal, which would show its frames half drawn (flicker): xterm.js can hold
+    # them until they are whole
+    return {**env, "TERM": "xterm-256color", "CLAUDE_CODE_DISABLE_AGENT_VIEW": "1",
+            "CLAUDE_CODE_FORCE_SYNC_OUTPUT": "1"}
 
 
 class Pty(QObject):
