@@ -54,6 +54,8 @@ def test_git_panel_follows_repo_and_takes_no_shortcuts(app, tmp_path):
     panel = main_window.GitPanel()
     assert all(a.shortcut().isEmpty() for a in panel.findChildren(QAction))
     panel.set_repo(str(tmp_path))
+    assert panel.log.topLevelItemCount() == 0  # set_repo() returned before git answered
+    wait_for(app, lambda: panel.diff.header.text() == "new.txt")
     assert "Local changes" in panel.log.topLevelItem(0).text(1)
     panel.set_repo(None)
     assert panel.log.topLevelItemCount() == 0 and panel.files.topLevelItemCount() == 0
@@ -71,6 +73,7 @@ def test_git_panel_poll_picks_up_a_change_in_the_background(app, tmp_path):
     subprocess.run(["git", "init", "-q", tmp_path], check=True)
     panel = main_window.GitPanel()
     panel.set_repo(str(tmp_path))
+    wait_for(app, lambda: panel.shown_state)
     (tmp_path / "new.txt").write_text("x\n")
     panel.poll()
     assert panel.log.topLevelItemCount() == 0  # poll() returned before git answered
@@ -82,6 +85,7 @@ def test_git_panel_does_not_poll_while_minimized(app, tmp_path):
     subprocess.run(["git", "init", "-q", tmp_path], check=True)
     panel = main_window.GitPanel()
     panel.set_repo(str(tmp_path))
+    wait_for(app, lambda: panel.shown_state)
     (tmp_path / "new.txt").write_text("x\n")
     asked = []
     panel.watcher.run = lambda work, then: asked.append(work)
@@ -92,6 +96,23 @@ def test_git_panel_does_not_poll_while_minimized(app, tmp_path):
     panel.poll()
     assert asked
     panel.close()
+    panel.set_repo(None)
+
+
+def test_git_panel_stages_in_the_background_and_keeps_the_file(app, tmp_path):
+    subprocess.run(["git", "init", "-q", tmp_path], check=True)
+    for name in ("a.txt", "b.txt"):
+        (tmp_path / name).write_text("x\n")
+    panel = main_window.GitPanel()
+    panel.set_repo(str(tmp_path))
+    wait_for(app, lambda: panel.diff.header.text() == "a.txt")
+    panel.files.setCurrentItem(panel.files.topLevelItem(2))  # b.txt, under the section title
+    wait_for(app, lambda: panel.diff.header.text() == "b.txt")
+    panel.change_index(git_pane.stage, panel.selected("unstaged"))
+    assert not panel.centralWidget().isEnabled() and not panel.commit_action.isEnabled()
+    wait_for(app, lambda: panel.files.currentItem() and panel.files.currentItem().data(0, main_window.Qt.UserRole)[0] == "A")
+    assert panel.files.currentItem().text(1) == "b.txt"
+    assert panel.centralWidget().isEnabled() and panel.commit_action.isEnabled()
     panel.set_repo(None)
 
 

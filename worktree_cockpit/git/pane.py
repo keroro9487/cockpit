@@ -15,13 +15,13 @@ from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QHB
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from worktree_cockpit.git.ops import (LOG_DATE, LOG_FORMAT, ai_input, change_marks, commit_message,
-                         default_remote_branch, diff_revs, diff_tool, difftool_command, discard, edit_check, git, graph_rows,
+                         default_remote_branch, diff_revs, diff_tool, difftool_command, discard, edit_check, git, git_run, graph_rows,
                          in_progress, is_ancestor, log_state, parse_log, parse_name_status, parse_refs, push_args, rebase_targets,
                          rebasing, reword, side_by_side, split_status, stage, stash_apply, stash_drop, stash_push, stashes,
                          unstage)
 from worktree_cockpit.terminal.terminal import DEFAULT_FONT
 from worktree_cockpit.widgets import theme
-from worktree_cockpit.widgets.background import Background
+from worktree_cockpit.widgets.background import Background, Latest
 from worktree_cockpit.widgets.icons import arrow_icon
 
 AI_TOOL = "claude"
@@ -290,7 +290,14 @@ class GitPanel(QMainWindow):
         self.repo = None
         self.shown_state = None  # checkout_state() of what the log currently shows
         self.shown_refs = None  # branches and tags, which checkout_state() does not cover
-        self.watcher = Background(self)
+        self.watcher = Background(self)  # polls
+        self.loader, self.reader, self.differ = Latest(self), Latest(self), Latest(self)  # log, file list, diff
+        self.writer = Background(self)  # one change at a time: the pane is off meanwhile
+        self.writing = False
+        self.holds = 0  # git commands running, during which the git buttons are off
+        self.wanted = None  # selection() to make once the log is read, instead of the present one
+        self.wanted_file = None  # (area, path) to select once the file list is read
+        self.wanted_row = None  # scroll position of the diff to keep once it is read
         self.commit = None  # dict from parse_log, or None for local changes
         self.drafts = {}  # repo -> message of a commit that was not made
 
@@ -388,25 +395,53 @@ class GitPanel(QMainWindow):
         self.pull_action.setIcon(QIcon.fromTheme("go-bottom", arrow_icon(down=True)))
         self.push_action.setIcon(QIcon.fromTheme("go-top", arrow_icon(down=False)))
         if self.repo:  # the rows and the diff hold their colors
-            bar = self.diff.left.verticalScrollBar()
-            row = bar.value()
-            self.load_log(keep_selection=True)
-            bar.setValue(row)
+            self.wanted_row = self.diff.left.verticalScrollBar().value()
+            self.load_log()
 
     def set_repo(self, path):
         """Show the checkout at path, or nothing if it is None."""
         if path != self.repo:
             self.repo = path
+            self.shown_state = self.shown_refs = None
+            self.wanted = self.wanted_file = self.wanted_row = None
+            # at once: what another checkout showed must not be there to act on while this one is read
+            for tree in (self.log, self.stashes, self.files):
+                tree.blockSignals(True)
+                tree.clear()
+                tree.blockSignals(False)
+            self.details.setPlainText("Loading…" if path else "Not a git checkout")
+            self.diff.clear()
+            self.update_index_buttons()
             if path:
+                self.statusBar().showMessage(path)
                 self.load_log()
-            else:
-                for tree in (self.log, self.stashes, self.files):
-                    tree.blockSignals(True)
-                    tree.clear()
-                    tree.blockSignals(False)
-                self.details.setPlainText("Not a git checkout")
-                self.diff.clear()
-        self.centralWidget().setEnabled(bool(path))
+        self.centralWidget().setEnabled(bool(path) and not self.writing)
+
+    def hold(self, step):
+        """Turn the git buttons off (1) or take that back (-1)."""
+        self.holds += step
+        for action in self.git_actions:
+            action.setEnabled(not self.holds)
+
+    def task(self, work, then):
+        """Run work, which changes or checks the repository, without blocking the window; the pane is off meanwhile.
+        then(result, error) afterwards."""
+        def job():
+            try:
+                return work(), None
+            except Exception as e:  # or the pane would stay off
+                return None, e
+
+        def done(answer):
+            self.writing = False
+            self.hold(-1)
+            self.centralWidget().setEnabled(bool(self.repo))
+            then(*answer)
+
+        self.writing = True
+        self.hold(1)
+        self.centralWidget().setEnabled(False)
+        self.writer.run(job, done)
 
     def run_git(self, title, repo, args, then=None, stdin=None):
         """Run git in repo without blocking the window; the git buttons are off meanwhile. then(code, output) takes
@@ -420,12 +455,11 @@ class GitPanel(QMainWindow):
         proc.setProcessChannelMode(QProcess.MergedChannels)
 
         def done(code, _status):
-            for action in self.git_actions:
-                action.setEnabled(True)
+            self.hold(-1)
             out = bytes(proc.readAll()).decode("utf-8", errors="replace").strip()
             proc.deleteLater()
             if self.repo == repo:
-                self.load_log(keep_selection=True)
+                self.load_log()
             if not code:
                 self.statusBar().showMessage(f"{os.path.basename(repo)}: {out.splitlines()[-1] if out else 'done'}")
             if then:
@@ -435,8 +469,7 @@ class GitPanel(QMainWindow):
 
         proc.finished.connect(done)
         proc.errorOccurred.connect(lambda _: done(1, None) if proc.state() == QProcess.NotRunning else None)
-        for action in self.git_actions:
-            action.setEnabled(False)
+        self.hold(1)
         self.statusBar().showMessage(f"{title}: {repo} …")
         proc.start("git", ["-C", repo, *args])
         if stdin is not None:
@@ -451,8 +484,20 @@ class GitPanel(QMainWindow):
         repo = self.repo
         if not repo:
             return
-        staged, _ = split_status(parse_name_status(git(repo, "status", "--porcelain=v1", "-z"), porcelain=True))
-        if not staged and not in_progress(repo, "MERGE_HEAD"):
+        def anything():
+            status = git_run(repo, "status", "--porcelain=v1", "-z")
+            return split_status(parse_name_status(status, porcelain=True))[0] or in_progress(repo, "MERGE_HEAD")
+
+        def checked(found, error):
+            if error:
+                QMessageBox.warning(self, "Commit", str(error))
+            elif repo == self.repo:  # not if the pane moved to another checkout meanwhile
+                self.ask_commit(repo, found)
+
+        self.task(anything, checked)
+
+    def ask_commit(self, repo, staged):
+        if not staged:
             QMessageBox.information(self, "Commit", "Nothing is staged. Stage the files to commit first.")
             return
         dialog = MessageDialog(self, self.drafts.get(repo, ""), title="Commit", accept=QDialogButtonBox.Ok)
@@ -546,22 +591,45 @@ class GitPanel(QMainWindow):
         repo, shown = self.repo, (self.shown_state, self.shown_refs)
         if not repo or self.window().isMinimized():  # nobody sees it; restoring the window polls at once
             return
+        # a reload asked for during another replaces it: a git slower than the poll would then never be shown
+        if self.writing or self.loader.busy:
+            return
 
         def check(state):
             # not if the pane moved to another checkout or was reloaded meanwhile: the answer is about the old view
             if repo == self.repo and shown == (self.shown_state, self.shown_refs) and state != shown:
-                self.load_log(keep_selection=True)
+                self.load_log()
 
         self.watcher.run(lambda: log_state(repo), check)
 
-    def load_log(self, keep_selection=False, select=None):
-        keep = select or (self.selection() if keep_selection else None)
-        self.log.clear()
-        self.stashes.clear()
-        self.files.clear()
-        self.details.clear()
-        self.diff.clear()
-        self.shown_state, self.shown_refs = log_state(self.repo)
+    def load_log(self, select=None):
+        """Read the log again and show it, keeping the selection unless select, a selection(), says otherwise."""
+        repo = self.repo
+        if not repo:
+            return
+        self.wanted = select or self.wanted
+
+        def read():
+            state = log_state(repo)
+            # The checked-out branch plus the remote branch it tracks, if any.
+            upstream = git(repo, "rev-parse", "--symbolic-full-name", "@{upstream}").split()
+            log = git(repo, "log", "--date-order", "--decorate=full", f"-n{LOG_LIMIT}", LOG_DATE,
+                      "--format=" + LOG_FORMAT, "HEAD", *upstream)
+            return state, parse_log(log), stashes(repo)
+
+        def show(found):
+            if repo == self.repo:
+                self.show_log(*found)
+
+        self.loader.run(read, show)
+
+    def show_log(self, state, commits, stashed):
+        keep, self.wanted = self.wanted or self.selection(), None
+        # quietly: the files and the diff stay until those of the new selection are read, so they do not flicker
+        for tree in (self.log, self.stashes):
+            tree.blockSignals(True)
+            tree.clear()
+        self.shown_state, self.shown_refs = state
         status = parse_name_status(self.shown_state[0], porcelain=True)
         if status:
             item = QTreeWidgetItem(["", f"● Local changes ({len(status)} files)", "", ""])
@@ -570,11 +638,6 @@ class GitPanel(QMainWindow):
             font.setBold(True)
             item.setFont(1, font)
             self.log.addTopLevelItem(item)
-        # The checked-out branch plus the remote branch it tracks, if any.
-        upstream = git(self.repo, "rev-parse", "--symbolic-full-name", "@{upstream}").split()
-        log = git(self.repo, "log", "--date-order", "--decorate=full", f"-n{LOG_LIMIT}", LOG_DATE,
-                  "--format=" + LOG_FORMAT, "HEAD", *upstream)
-        commits = parse_log(log)
         rows = graph_rows(commits)
         for c, row in zip(commits, rows):
             item = QTreeWidgetItem(["", c["subject"], c["author"], c["date"]])
@@ -585,13 +648,18 @@ class GitPanel(QMainWindow):
         lanes = max((max(max(s) for s in top + bottom) + 1 for _, top, bottom in rows if top + bottom), default=1)
         self.log.setColumnWidth(0, min(lanes, 30) * LANE_W + 6)
         self.log.resizeColumnToContents(3)
-        for i, c in enumerate(stashes(self.repo)):
+        for i, c in enumerate(stashed):
             item = QTreeWidgetItem([c["subject"]])
             item.setData(0, Qt.UserRole, c)
             item.setToolTip(0, f"stash@{{{i}}}  {c['date']}\n{c['subject']}")
             self.stashes.addTopLevelItem(item)
-        self.restore_selection(keep)
-        self.statusBar().showMessage(self.repo)
+        for tree in (self.log, self.stashes):
+            tree.blockSignals(False)
+        if not self.restore_selection(keep):
+            self.files.clear()
+            self.details.clear()
+            self.diff.clear()
+            self.update_index_buttons()
 
     def selection(self):
         """(sha, or None for local changes; (area, path) of the current file or None), or None when no commit or
@@ -601,21 +669,19 @@ class GitPanel(QMainWindow):
             return None
         commit = item.data(0, Qt.UserRole)
         data = file.data(0, Qt.UserRole) if file else None
-        return commit["sha"] if commit else None, (data[3], data[1]) if data else None
+        return commit["sha"] if commit else None, (data[3], data[1]) if data else self.wanted_file
 
     def restore_selection(self, keep):
-        """Select the kept commit or stash and file again; fall back to the top row and first file."""
+        """Select the kept commit or stash and file again; fall back to the top row and first file. False if there is
+        nothing to select."""
         items = [tree.topLevelItem(i) for tree in (self.log, self.stashes) for i in range(tree.topLevelItemCount())]
         if not items:
-            return
+            return False
         shas = [(c["sha"] if c else None) for c in (it.data(0, Qt.UserRole) for it in items)]
         item = items[shas.index(keep[0])] if keep and keep[0] in shas else items[0]
         item.treeWidget().setCurrentItem(item)
-        if keep and keep[1]:
-            for i in range(self.files.topLevelItemCount()):
-                data = self.files.topLevelItem(i).data(0, Qt.UserRole)
-                if data and (data[3], data[1]) == keep[1]:
-                    self.files.setCurrentItem(self.files.topLevelItem(i))
+        self.wanted_file = keep and keep[1]  # after on_commit(), which forgets it
+        return True
 
     def log_menu(self, pos):
         item = self.log.itemAt(pos)
@@ -661,41 +727,63 @@ class GitPanel(QMainWindow):
         dialog = MessageDialog(self, old, warning)
         if dialog.exec() != QDialog.Accepted or dialog.message() in ("", old):
             return
-        file = self.files.currentItem()
-        try:
-            new_sha = reword(self.repo, sha, dialog.message())
-        except RuntimeError as e:
-            QMessageBox.warning(self, "Edit Message", f"Could not change the message:\n{e}")
-            return
-        self.load_log(select=(new_sha, file.data(Qt.UserRole)[1] if file else None))
-        self.statusBar().showMessage(f"Reworded {sha[:10]} → {new_sha[:10]}")
+        repo, message, kept = self.repo, dialog.message(), self.selection()
+
+        def reworded(new_sha, error):
+            if error:
+                QMessageBox.warning(self, "Edit Message", f"Could not change the message:\n{error}")
+                return
+            if repo == self.repo:
+                self.load_log(select=(new_sha, kept and kept[1]))
+            self.statusBar().showMessage(f"Reworded {sha[:10]} → {new_sha[:10]}")
+
+        self.task(lambda: reword(repo, sha, message), reworded)
 
     def on_commit(self, item):
-        self.files.clear()
-        self.diff.clear()
+        self.wanted_file = None
         if not item:
+            self.files.clear()
+            self.diff.clear()
             return
         (self.stashes if item.treeWidget() is self.log else self.log).setCurrentItem(None)  # one selection in all
-        self.commit = item.data(0, Qt.UserRole)
-        if self.commit is None:
-            self.details.setPlainText(f"Uncommitted changes\n{self.repo}")
-            staged, unstaged = split_status(parse_name_status(
-                git(self.repo, "status", "--porcelain=v1", "-z", "-uall"), porcelain=True))
-            for title, area, files in (("Staged", "staged", staged), ("Not staged", "unstaged", unstaged)):
-                if files:
-                    self.add_section(f"{title} ({len(files)})")
-                    self.add_files(files, area)
-        else:
-            sha = self.commit["sha"]
-            self.details.setPlainText(git(self.repo, "show", "-s", "--date=format:%Y-%m-%d %H:%M",
-                                          "--format=Commit %H%nAuthor: %an <%ae>%nDate:   %ad%nRefs:   %D%n%n%B",
-                                          sha))
-            self.add_files(parse_name_status(git(self.repo, "diff-tree", "-r", "-M", "--name-status", "-z",
-                                                 "--no-commit-id", self.commit["parent"], sha)), None)
-        first = next((i for i in range(self.files.topLevelItemCount())
-                      if self.files.topLevelItem(i).data(0, Qt.UserRole)), None)
-        if first is not None:
-            self.files.setCurrentItem(self.files.topLevelItem(first))
+        commit = self.commit = item.data(0, Qt.UserRole)
+        repo = self.repo
+        self.update_index_buttons()  # the files still listed are those of the selection before
+
+        def read():
+            if commit is None:
+                status = git(repo, "--no-optional-locks", "status", "--porcelain=v1", "-z", "-uall")
+                staged, unstaged = split_status(parse_name_status(status, porcelain=True))
+                return f"Uncommitted changes\n{repo}", [(f"Staged ({len(staged)})", "staged", staged),
+                                                        (f"Not staged ({len(unstaged)})", "unstaged", unstaged)]
+            sha = commit["sha"]
+            text = git(repo, "show", "-s", "--date=format:%Y-%m-%d %H:%M",
+                       "--format=Commit %H%nAuthor: %an <%ae>%nDate:   %ad%nRefs:   %D%n%n%B", sha)
+            names = git(repo, "diff-tree", "-r", "-M", "--name-status", "-z", "--no-commit-id", commit["parent"], sha)
+            return text, [(None, None, parse_name_status(names))]
+
+        def show(found):
+            if repo == self.repo and commit is self.commit:  # not if something else was selected meanwhile
+                self.show_files(*found)
+
+        self.reader.run(read, show)
+
+    def show_files(self, details, sections):
+        """sections: [(title or None, area, files)]"""
+        wanted, self.wanted_file = self.wanted_file, None
+        self.details.setPlainText(details)
+        self.files.clear()
+        self.diff.clear()
+        for title, area, files in sections:
+            if files:
+                if title:
+                    self.add_section(title)
+                self.add_files(files, area)
+        items = [self.files.topLevelItem(i) for i in range(self.files.topLevelItemCount())]
+        items = [(it, data) for it in items if (data := it.data(0, Qt.UserRole))]
+        if items:
+            same = (it for it, data in items if wanted and (data[3], data[1]) == wanted)
+            self.files.setCurrentItem(next(same, items[0][0]))
         self.update_index_buttons()
 
     def add_section(self, title):
@@ -775,11 +863,15 @@ class GitPanel(QMainWindow):
             self.change_index(stash_push, files)
 
     def change_index(self, run, what):
-        try:
-            run(self.repo, what)
-        except RuntimeError as e:
-            QMessageBox.warning(self, "Git", str(e))
-        self.load_log(keep_selection=True)
+        repo = self.repo
+
+        def done(_result, error):
+            if error:
+                QMessageBox.warning(self, "Git", str(error))
+            if repo == self.repo:
+                self.load_log()
+
+        self.task(lambda: run(repo, what), done)
 
     def open_in_difftool(self, item, column=0):
         if not item.data(0, Qt.UserRole):
@@ -809,11 +901,23 @@ class GitPanel(QMainWindow):
     def on_file(self, item):
         if not item or not item.data(0, Qt.UserRole):
             return
-        status, path, old, area = item.data(0, Qt.UserRole)
+        data = item.data(0, Qt.UserRole)
+        status, path, old, area = data
         paths = ["--", old, path] if old else ["--", path]
         full = "--unified=1000000"
+        repo = self.repo
         if status == "??":
-            text = git(self.repo, "diff", "--no-index", full, "--", "/dev/null", path)
+            args = ["diff", "--no-index", full, "--", "/dev/null", path]
         else:
-            text = git(self.repo, "diff", "-M", full, *diff_revs(self.commit, area), *paths)
-        self.diff.show_diff(f"{old} → {path}" if old else path, text)
+            args = ["diff", "-M", full, *diff_revs(self.commit, area), *paths]
+
+        def show(text):
+            current = self.files.currentItem()
+            if repo != self.repo or not current or current.data(0, Qt.UserRole) != data:
+                return
+            self.diff.show_diff(f"{old} → {path}" if old else path, text)
+            if self.wanted_row is not None:
+                self.diff.left.verticalScrollBar().setValue(self.wanted_row)
+                self.wanted_row = None
+
+        self.differ.run(lambda: git(repo, *args), show)
