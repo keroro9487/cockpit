@@ -78,6 +78,23 @@ def test_git_panel_poll_picks_up_a_change_in_the_background(app, tmp_path):
     panel.set_repo(None)
 
 
+def test_git_panel_does_not_poll_while_minimized(app, tmp_path):
+    subprocess.run(["git", "init", "-q", tmp_path], check=True)
+    panel = main_window.GitPanel()
+    panel.set_repo(str(tmp_path))
+    (tmp_path / "new.txt").write_text("x\n")
+    asked = []
+    panel.watcher.run = lambda work, then: asked.append(work)
+    panel.showMinimized()
+    panel.poll()
+    assert not asked
+    panel.showNormal()
+    panel.poll()
+    assert asked
+    panel.close()
+    panel.set_repo(None)
+
+
 def test_header_follows_a_branch_switch_in_the_background(app, monkeypatch, tmp_path):
     repo = str(tmp_path / "fresh")
     subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)

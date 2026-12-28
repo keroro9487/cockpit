@@ -7,7 +7,7 @@ import sys
 import time
 import uuid
 
-from PySide6.QtCore import QProcess, QSettings, Qt, QTimer
+from PySide6.QtCore import QEvent, QProcess, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QKeySequence, QShortcut
 from PySide6.QtQuickWidgets import QQuickWidget
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget,
@@ -752,6 +752,11 @@ class Cockpit(QMainWindow):
             self.settings.sync()  # the new process reads them
             # by the package's folder: sys.argv[0] is a launcher, not a script, when installed
             QProcess.startDetached(sys.executable, [os.path.dirname(os.path.abspath(__file__)), *sys.argv[1:]])
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.WindowStateChange and not self.isMinimized():
+            self.git.poll()  # it skipped its polls while minimized
 
     def closeEvent(self, event):
         names = {**{path: s["name"] for path, s in self.sessions.items()}, ASK: "Ask"}

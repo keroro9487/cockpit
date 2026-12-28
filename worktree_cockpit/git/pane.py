@@ -544,7 +544,7 @@ class GitPanel(QMainWindow):
 
     def poll(self):
         repo, shown = self.repo, (self.shown_state, self.shown_refs)
-        if not repo:
+        if not repo or self.window().isMinimized():  # nobody sees it; restoring the window polls at once
             return
 
         def check(state):
