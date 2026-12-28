@@ -73,3 +73,19 @@ def commit_icon():
     """A commit on its branch line."""
     circle = [(32 + 14 * math.cos(i * math.pi / 12), 32 + 14 * math.sin(i * math.pi / 12)) for i in range(25)]
     return line_icon([(4, 32), (18, 32)], circle, [(46, 32), (60, 32)])
+
+
+def plus_icon():
+    return line_icon([(32, 10), (32, 54)], [(10, 32), (54, 32)])
+
+
+def unfinished_icon():
+    """An hourglass."""
+    return line_icon([(14, 8), (50, 8)], [(14, 56), (50, 56)],
+                     [(18, 8), (18, 18), (46, 46), (46, 56)], [(46, 8), (46, 18), (18, 46), (18, 56)])
+
+
+def clean_up_icon():
+    """A list with a row crossed off."""
+    return line_icon([(8, 14), (56, 14)], [(8, 32), (30, 32)], [(8, 50), (30, 50)],
+                     [(40, 33), (56, 49)], [(56, 33), (40, 49)])

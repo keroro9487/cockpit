@@ -157,9 +157,10 @@ def test_repo_without_commits_runs_in_its_own_folder(app, monkeypatch, tmp_path)
     monkeypatch.setattr(main_window.Cockpit, "select", lambda self, path, prompt="": None)
 
     window = main_window.Cockpit()
+    window.open_new_session()
     window.form.select_repo(repo)
     window.start_from_form()
-    assert window.sessions[repo]["name"] == "fresh:main"
+    assert window.sessions[repo]["name"] == "fresh:main" and not window.new_dialog.isVisible()
 
 
 def test_an_existing_session_is_offered_instead_of_a_new_one(app, monkeypatch, tmp_path):
@@ -646,6 +647,9 @@ def test_unfinished_work_without_a_session_is_listed_and_shown(app, monkeypatch,
     monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
     window = main_window.Cockpit()
     window.form.add_repo(repo)
+    window.go_to(repo, None, "parked", 0, 1, None)  # no worktree: the form opens to make one
+    assert window.new_dialog.isVisible() and window.form.branch.currentText() == "parked"
+    window.new_dialog.reject()
     window.go_to(*rows[0], None)
     assert os.path.samefile(window.git.repo, other) and window.current is None and not window.terminals
     assert "left" in window.header.text()

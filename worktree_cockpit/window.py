@@ -9,7 +9,7 @@ import uuid
 
 from PySide6.QtCore import QProcess, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, QLineEdit, QListWidget,
+from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter,
                                QStackedWidget, QTabBar, QTabWidget, QToolBar, QVBoxLayout, QWidget)
 
@@ -25,8 +25,8 @@ from worktree_cockpit.widgets import theme
 from worktree_cockpit.widgets.background import Background
 from worktree_cockpit.widgets.cards import Header, SessionDelegate
 from worktree_cockpit.widgets.dialogs import CleanUpDialog, SettingsDialog, SuggestionDialog, UnfinishedDialog
-from worktree_cockpit.widgets.icons import (clear_icon, commit_icon, compact_icon, restore_icon, save_icon,
-                                            terminal_icon)
+from worktree_cockpit.widgets.icons import (clean_up_icon, clear_icon, commit_icon, compact_icon, plus_icon,
+                                            restore_icon, save_icon, terminal_icon, unfinished_icon)
 from worktree_cockpit.widgets.session_form import SessionForm
 from worktree_cockpit.widgets.todo import TodoPanel
 
@@ -69,17 +69,33 @@ class Cockpit(QMainWindow):
         self.list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.list.customContextMenuRequested.connect(self.session_menu)
         self.form = SessionForm(self.repos())
-        self.new_button = QPushButton("New Session", clicked=self.start_from_form)
+        self.new_button = QPushButton("New Session", clicked=self.start_from_form, autoDefault=False)  # Enter: below
         self.form.repo.currentIndexChanged.connect(lambda _: self.update_new_button())
         self.form.branch.currentTextChanged.connect(lambda _: self.update_new_button())
         self.form.branch.lineEdit().returnPressed.connect(self.start_from_form)
         self.filter = QLineEdit(placeholderText="Filter sessions", clearButtonEnabled=True)
         self.filter.textChanged.connect(self.apply_filter)
+        self.new_dialog = QDialog(self, windowTitle="New Session")  # the form, out of the way until asked for
+        self.new_dialog.setMinimumWidth(420)
+        lay = QVBoxLayout(self.new_dialog)
+        lay.addWidget(self.form)
+        lay.addWidget(self.new_button)
+        title = QHBoxLayout()
+        title.addWidget(QLabel("<b>Sessions</b>"), 1)
+        self.list_buttons = []  # (button, its icon)
+        for icon, tip, clicked in (
+                (plus_icon, "New session", self.open_new_session),
+                (unfinished_icon, "Unfinished work: uncommitted or unpushed, in any repository used here",
+                 self.show_unfinished),
+                (clean_up_icon, "Clean up sessions: find those done with and remove them from the list", self.clean_up)):
+            button = QPushButton(icon(), "", toolTip=tip)
+            button.clicked.connect(lambda _=False, clicked=clicked: clicked())
+            title.addWidget(button)
+            self.list_buttons.append((button, icon))
         left = QWidget()
         lay = QVBoxLayout(left)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(self.form)
-        lay.addWidget(self.new_button)
+        lay.addLayout(title)
         lay.addWidget(self.filter)
         lay.addWidget(self.list)
         ask = QListWidgetItem()  # the first row, for good
@@ -144,12 +160,6 @@ class Cockpit(QMainWindow):
         restart = toolbar.addAction("Restart")
         restart.setToolTip("Close the app and start it again, on the same session")
         restart.triggered.connect(self.restart)
-        unfinished_action = toolbar.addAction("Unfinished work")
-        unfinished_action.setToolTip("Uncommitted or unpushed work in any repository used here")
-        unfinished_action.triggered.connect(self.show_unfinished)
-        clean_action = toolbar.addAction("Clean up sessions")
-        clean_action.setToolTip("Find the sessions that are done with and remove them from the list")
-        clean_action.triggered.connect(self.clean_up)
         self.addToolBar(toolbar)
         self.setContextMenuPolicy(Qt.NoContextMenu)  # a right click could hide the toolbar for good
 
@@ -197,6 +207,8 @@ class Cockpit(QMainWindow):
         self.save_button.setIcon(save_icon())
         self.restore_button.setIcon(restore_icon())
         self.commit_button.setIcon(commit_icon())
+        for button, icon in self.list_buttons:
+            button.setIcon(icon())
         self.refresh()  # the session rows
         self.todos.restyle()
         self.git.restyle()
@@ -248,6 +260,7 @@ class Cockpit(QMainWindow):
         self.form.select_repo(repo)
         if not path:  # no worktree to look at: the form is ready to make one
             self.form.branch.setCurrentText(branch)
+            self.open_new_session()
             return
         self.list.blockSignals(True)
         self.list.setCurrentItem(None)
@@ -645,8 +658,15 @@ class Cockpit(QMainWindow):
         exists = bool(repo) and checkout_for(repo, branch) in self.sessions
         self.new_button.setText("Go to Session" if exists else "New Session")
 
+    def open_new_session(self):
+        self.new_dialog.open()
+        self.form.branch.setFocus()
+
     def start_from_form(self):
-        self.new_session(*self.form.choice())
+        repo, branch = self.form.choice()
+        if repo and not branch.startswith("-"):  # else it stays open, to correct
+            self.new_dialog.accept()
+        self.new_session(repo, branch)
 
     def new_session(self, repo, branch, prompt=""):
         if not repo or branch.startswith("-"):

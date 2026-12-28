@@ -35,13 +35,13 @@ cd cockpit
 
 ## Using it
 
-- **New Session**: pick a repository and a branch above the button. With a branch, Claude runs in a worktree of its own,
+- **New Session**: the **+** above the session list asks for a repository and a branch. With a branch, Claude runs in a worktree of its own,
   `<worktree folder>/<project>/<branch>`; the app asks for the folder the first time. With the branch left empty, it runs in the repository folder.
   A worktree has one session: where there is one already, the button reads **Go to Session**.
-- **Unfinished work** in the toolbar lists the uncommitted and unpushed work of every repository used here, also
+- **Unfinished work** (the hourglass above the list) lists the uncommitted and unpushed work of every repository used here, also
   what no session shows. It looks when you open it. **Show** opens a worktree in the git pane without
   starting Claude. Repositories never used in the app are not looked at, nor are stashes.
-- **Clean up sessions** in the toolbar lists the sessions that look done with: folder gone, remote branch deleted or
+- **Clean up sessions** (next to it) lists the sessions that look done with: folder gone, remote branch deleted or
   merged (ticked), or nothing uncommitted or unpushed (not ticked). It removes the ticked ones from the list and keeps
   their worktrees and branches.
 - **Save** has Claude write a handoff note for the worktree: what is done, what remains, decisions and pitfalls.
