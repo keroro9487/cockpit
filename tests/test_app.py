@@ -42,10 +42,19 @@ def app():
     ({"status": "waiting", "waitingFor": "input needed"}, "needs you: input needed"),
     ({"status": "busy"}, "working"),
     ({"status": "idle"}, "idle"),
+    ({"status": "shell"}, "idle, shell running"),
     ({}, "starting"),
 ])
 def test_status_label(entry, text):
     assert main_window.status_label(entry)[0] == text
+
+
+def test_only_shell_running(monkeypatch, tmp_path):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    (tmp_path / "sessions").mkdir()
+    (tmp_path / "sessions/1.json").write_text('{"status": "shell"}')
+    (tmp_path / "sessions/2.json").write_text('{"status": "busy"}')
+    assert [sessions.only_shell_running(pid) for pid in (1, 2, 3)] == [True, False, False]
 
 
 def test_git_panel_follows_repo_and_takes_no_shortcuts(app, tmp_path):

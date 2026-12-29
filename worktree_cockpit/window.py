@@ -19,7 +19,8 @@ from worktree_cockpit.cli import new as cli_new
 from worktree_cockpit.git.ops import main_checkout, unfinished, unneeded
 from worktree_cockpit.git.pane import DiffView, GitPanel
 from worktree_cockpit.sessions import (ASK_DIR, COMMIT_PROMPT, COMMIT_TOOLS, RESTORE_PROMPT, SAVE_PROMPT, age_label,
-                      branch_of, checkout_for, checkout_of, claude_argv, handoff_path, has_transcript, session_color,
+                      branch_of, checkout_for, checkout_of, claude_argv, handoff_path, has_transcript, only_shell_running,
+                      session_color,
                       shell_argv, status_label, worktree_command)
 from worktree_cockpit.terminal.terminal import DEFAULT_FONT, Terminal
 from worktree_cockpit.widgets import theme
@@ -293,7 +294,7 @@ class Cockpit(QMainWindow):
 
     def working(self, path):
         """Whether that session's Claude is in the middle of something."""
-        return (self.live(path) or {}).get("status") in ("busy", "waiting")
+        return (self.live(path) or {}).get("status") in ("busy", "waiting", "shell")
 
     def clean_up(self):
         def show(found):
@@ -316,6 +317,9 @@ class Cockpit(QMainWindow):
         except ValueError:
             self.statusBar().showMessage(f"claude agents failed ({code})")
             return
+        for other in self.others:
+            if other.get("status") == "busy" and only_shell_running(other.get("pid")):
+                other["status"] = "shell"
         entry = self.live(ASK) or {}
         if entry.get("sessionId", self.ask_id) != self.ask_id:  # /clear or /resume
             self.ask_id = entry["sessionId"]
@@ -363,7 +367,7 @@ class Cockpit(QMainWindow):
         if status != before:
             since = time.monotonic()
             self.since[path] = status, since
-            if status == "waiting" or (before, status) == ("busy", "idle"):
+            if status == "waiting" or before == "busy" and status in ("idle", "shell"):
                 QApplication.alert(self)  # does nothing while the window has the focus
         return age_label(time.monotonic() - since) if status else ""
 
@@ -476,7 +480,7 @@ class Cockpit(QMainWindow):
 
     def idle(self):
         """Whether the current Claude is at its prompt: in a dialog, the Enter we send would answer it."""
-        return (self.live(self.current) or {}).get("status") == "idle"
+        return (self.live(self.current) or {}).get("status") in ("idle", "shell")
 
     def update_command_buttons(self):
         for button in self.command_buttons:
@@ -775,7 +779,7 @@ class Cockpit(QMainWindow):
 
     def closeEvent(self, event):
         names = {**{path: s["name"] for path, s in self.sessions.items()}, ASK: "Ask"}
-        busy = [name for path, name in names.items() if (self.live(path) or {}).get("status") in ("busy", "waiting")]
+        busy = [name for path, name in names.items() if self.working(path)]  # a background shell dies with Claude too
         if busy and QMessageBox.question(
                 self, "Quit", "Claude is not finished in:\n\n" + "\n".join(busy)
                 + "\n\nQuit and stop it?") != QMessageBox.Yes:

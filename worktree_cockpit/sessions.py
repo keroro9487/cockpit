@@ -1,5 +1,6 @@
 """What a session runs: its command lines, its checkout, and how its state is worded."""
 import glob
+import json
 import os
 import shutil
 import sys
@@ -31,6 +32,19 @@ RESTORE_PROMPT = ("Read the handoff note {path} and check it against git status 
 COLORS = ["#2471a3", "#229954", "#d68910", "#7d3c98", "#17a589", "#c0392b", "#ba4a00", "#6c7a96"]
 
 
+def only_shell_running(pid):
+    """Whether a "busy" Claude is at its prompt, with just a background shell still running.
+
+    `claude agents --json` words both as "busy"; the file Claude keeps about its process says "shell".
+    """
+    config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    try:
+        with open(os.path.join(config, "sessions", f"{pid}.json"), encoding="utf-8") as f:
+            return json.load(f).get("status") == "shell"
+    except (OSError, ValueError):
+        return False
+
+
 def status_label(entry):
     """(text, color) for the `claude agents --json` entry of one of our Claude processes."""
     status = entry.get("status")
@@ -40,6 +54,8 @@ def status_label(entry):
         return "working", theme.current.accent
     if status == "idle":
         return "idle", theme.current.green
+    if status == "shell":  # ours, see only_shell_running()
+        return "idle, shell running", theme.current.green
     return "starting", theme.current.muted
 
 
