@@ -31,6 +31,7 @@ AI_ARGS = ["-p", "--model", "haiku", "--safe-mode", "--tools", "", "--no-session
            "only if the change needs explaining, a blank line and a short body wrapped at 72 characters. Follow the "
            "style of the recent commit subjects. Reply with the message only, without quotes or code fences."]
 POLL_MS = 2000
+MIN_MESSAGE_W = 100  # pixels, of the log's Message column
 LOG_LIMIT = 500
 LANE_W = 14
 LANE_COLORS = ["#c0392b", "#2471a3", "#229954", "#d68910", "#7d3c98", "#17a589", "#ba4a00", "#6c7a96"]
@@ -313,7 +314,9 @@ class GitPanel(QMainWindow):
         self.log.setItemDelegateForColumn(0, GraphDelegate(self.log))
         self.log.setItemDelegateForColumn(1, RefsDelegate(self.log))
         self.log.header().setStretchLastSection(False)
-        self.log.header().setSectionResizeMode(1, QHeaderView.Stretch)
+        # not QHeaderView.Stretch, whose right edge can't be dragged: fit_message() fills the width instead
+        self.fitting = False
+        self.log.header().sectionResized.connect(self.on_column_resized)
         self.log.setColumnWidth(2, 140)
         self.log.setRootIsDecorated(False)
         self.log.setUniformRowHeights(True)
@@ -396,7 +399,24 @@ class GitPanel(QMainWindow):
         for widget in (self, *self.findChildren(QWidget)):
             widget.installEventFilter(self)
 
+    def fit_message(self):
+        """Give the Message column the width the other columns leave."""
+        self.fitting = True
+        others = sum(self.log.columnWidth(column) for column in (0, 2, 3))
+        self.log.setColumnWidth(1, max(MIN_MESSAGE_W, self.log.viewport().width() - others))
+        self.fitting = False
+
+    def on_column_resized(self, column, old, new):
+        if self.fitting:
+            return
+        if column == 1:  # its right edge was dragged: Author gives or takes the difference
+            self.fitting = True
+            self.log.setColumnWidth(2, max(self.log.header().minimumSectionSize(), self.log.columnWidth(2) - new + old))
+        self.fit_message()
+
     def eventFilter(self, obj, event):
+        if event.type() == QEvent.Resize and obj is self.log.viewport():
+            self.fit_message()
         if event.type() == QEvent.Wheel and event.modifiers() & Qt.ControlModifier:
             turn = event.angleDelta().y()
             if turn:
