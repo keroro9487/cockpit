@@ -10,7 +10,7 @@ import uuid
 from PySide6.QtCore import QEvent, QProcess, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QFontInfo, QKeySequence, QShortcut
 from PySide6.QtQuickWidgets import QQuickWidget
-from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter,
                                QStackedWidget, QTabBar, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
@@ -29,11 +29,12 @@ from worktree_cockpit.widgets import theme
 from worktree_cockpit.widgets.background import Background
 from worktree_cockpit.widgets.bots import BotPanel
 from worktree_cockpit.widgets.cards import Header, SessionDelegate
-from worktree_cockpit.widgets.dialogs import (MAX_FONT_SIZE, MIN_FONT_SIZE, CleanUpDialog, SettingsDialog,
-                                              SuggestionDialog, UnfinishedDialog)
+from worktree_cockpit.widgets.dialogs import (MAX_FONT_SIZE, MIN_FONT_SIZE, CleanUpDialog, RunCommandsDialog,
+                                              SettingsDialog, SuggestionDialog, UnfinishedDialog)
 from worktree_cockpit.widgets.icons import (clean_up_icon, clear_icon, commit_icon, compact_icon, plus_icon,
                                             restart_icon, restore_icon, run_icon, save_icon, terminal_icon, unfinished_icon)
 from worktree_cockpit.widgets.session_form import SessionForm
+from worktree_cockpit.widgets.tasks import TaskStrip
 from worktree_cockpit.widgets.todo import TodoPanel
 
 POLL_MS = 2000
@@ -54,9 +55,12 @@ class Cockpit(QMainWindow):
         self.others = []  # `claude agents --json`: every running Claude, ours among them
         self.terminals = {}  # worktree -> Terminal running its claude, never re-pointed
         self.tabs = {}  # worktree -> QTabWidget: its claude, then any shells
-        self.runs = {}  # worktree -> Terminal of its Run tab, also after the command has ended
-        # repository, as repo_key() names it -> its start command
-        self.run_commands = json.loads(self.settings.value("run_commands", "{}"))
+        self.runs = {}  # (worktree, command's name) -> Terminal of its Run tab, also after the command has ended
+        # repository, as repo_key() names it -> its commands, [name, command line] each
+        self.run_commands = {repo: [["app", saved]] if isinstance(saved, str) and saved else saved or []  # once one
+                             for repo, saved in json.loads(self.settings.value("run_commands", "{}")).items()}
+        # repository -> the name of the command picked last, which the Run button stands for
+        self.run_chosen = json.loads(self.settings.value("run_chosen", "{}"))
         self.since = {}  # worktree -> (status of its Claude, when it was first seen)
         self.current = None
         self.follower = Background(self)
@@ -143,16 +147,18 @@ class Cockpit(QMainWindow):
         self.run_button = QToolButton(clicked=self.run_app, enabled=False, popupMode=QToolButton.MenuButtonPopup,
                                       toolButtonStyle=Qt.ToolButtonTextBesideIcon)
         menu = QMenu(self.run_button)
+        self.run_actions = []  # one for each command, above the two below
+        self.run_separator = menu.addSeparator()
         self.run_stop_action = menu.addAction("Stop", self.stop_run)
-        self.run_edit_action = menu.addAction("Edit start command…", self.ask_run_command)
+        self.run_edit_action = menu.addAction("Edit commands…", self.edit_run_commands)
         self.run_button.setMenu(menu)
         self.update_run_button()
         self.command_buttons = [
-            QPushButton(icon, "", enabled=False, toolTip=tip,
+            QPushButton(icon, text, enabled=False, toolTip=tip,
                         clicked=lambda _=False, command=command: self.send_command(command))
-            for command, icon, tip in (
-                ("/compact", compact_icon(), "/compact: summarize the conversation to free up context"),
-                ("/clear", clear_icon(), "/clear: start a new conversation (/resume brings this one back)"))]
+            for command, icon, text, tip in (
+                ("/compact", compact_icon(), "Compact", "/compact: summarize the conversation to free up context"),
+                ("/clear", clear_icon(), "Clear", "/clear: start a new conversation (/resume brings this one back)"))]
         self.save_button = QPushButton(
             save_icon(), "Save", enabled=False, clicked=self.save_handoff,
             toolTip="Have Claude write what is done and what remains to a note for this worktree")
@@ -174,7 +180,10 @@ class Cockpit(QMainWindow):
         self.git.set_repo(None)
         self.git.centralWidget().setEnabled(False)
 
-        self.committing = False  # in the background
+        self.tasks_strip = TaskStrip(self.settings)
+        self.tasks_strip.ticked.connect(self.update_commit_text)
+        self.statusBar().addPermanentWidget(self.tasks_strip)
+        self.committing = None  # the task of the commit in the background
         self.commit_button = QAction(commit_icon(), "AI Commit", self, enabled=False,
                                      triggered=self.ai_commit,
                                      toolTip="Have Claude stage the files of its work and commit them, "
@@ -577,6 +586,10 @@ class Cockpit(QMainWindow):
         self.restore_button.setEnabled(ready and os.path.isfile(handoff_path(self.current)))
         self.commit_button.setEnabled(self.current in self.sessions and self.idle() and not self.committing)
 
+    def update_commit_text(self):
+        running = self.committing
+        self.commit_button.setText(f"Committing… {self.tasks_strip.elapsed(running)}" if running else "AI Commit")
+
     def send_command(self, command):
         if not self.idle():  # changed since the button was enabled
             return
@@ -610,14 +623,16 @@ class Cockpit(QMainWindow):
             argv += ["--model", model]
 
         def done(code, out):
-            self.committing = False
+            self.committing = None
+            self.update_commit_text()
             self.update_command_buttons()
             box = QMessageBox.warning if code else QMessageBox.information
             box(self, f"AI Commit · {name}", out or f"claude failed ({code})")
 
-        self.committing = True
+        title = f"AI Commit with {model}" if model else "AI Commit"
+        self.committing = self.run(title, self.live(path).get("cwd", path), argv, done, name)
+        self.update_commit_text()
         self.update_command_buttons()
-        self.run(f"AI Commit with {model}" if model else "AI Commit", self.live(path).get("cwd", path), argv, done)
 
     def tabs_of(self, path):
         if path not in self.tabs:
@@ -671,14 +686,15 @@ class Cockpit(QMainWindow):
 
     def close_tab(self, path, tabs, shell):
         """The user closes a tab."""
-        if shell is not self.runs.get(path) or self.may_stop_run(path):
+        key = self.run_key(shell)
+        if not key or self.may_stop_run(*key):
             self.close_shell(tabs, shell)
 
     def close_shell(self, tabs, shell):
         tabs.removeTab(tabs.indexOf(shell))
-        path = next((p for p, run in self.runs.items() if run is shell), None)
-        if path:
-            del self.runs[path]
+        key = self.run_key(shell)
+        if key:
+            del self.runs[key]
             shell.dispose(tree=True)
             self.update_run_button()
         else:
@@ -687,52 +703,104 @@ class Cockpit(QMainWindow):
 
     # ------------------------------------------------------------ run
 
-    def run_command(self, path):
-        return self.run_commands.get(self.repo_key(path), "")
+    def commands_of(self, path):
+        """The commands of path's repository, name -> command line."""
+        return dict(self.run_commands.get(self.repo_key(path), []))
 
-    def run_active(self, path):
-        """Whether the command in that worktree's Run tab has not ended."""
-        return path in self.runs and not self.runs[path].pty.exited
+    def running(self, path=None, name=None):
+        """(worktree, name) of the commands that have not ended; of one worktree, or one command in it, if given."""
+        return [key for key, terminal in self.runs.items()
+                if not terminal.pty.exited and path in (None, key[0]) and name in (None, key[1])]
+
+    def run_active(self, path, name=None):
+        return bool(self.running(path, name))
+
+    def run_key(self, terminal):
+        return next((key for key, run in self.runs.items() if run is terminal), None)
+
+    def chosen_run(self, path):
+        """The name of the command the Run button stands for, None if there is none. One removed from the list
+        stays while it runs here, so that it can still be stopped."""
+        commands, name = self.commands_of(path), self.run_chosen.get(self.repo_key(path))
+        if name in commands or name and self.run_active(path, name):
+            return name
+        return next(iter(commands), None)
 
     def update_run_button(self):
-        """Have the button say what a click does in the current session."""
-        command = self.run_command(self.current) if self.current in self.sessions else ""
-        active = self.run_active(self.current)
-        self.run_button.setText("Restart" if active else "Run")
+        """Have the button say what a click does in the current session, and the menu list what it can run."""
+        path = self.current if self.current in self.sessions else None
+        commands = self.commands_of(path) if path else {}
+        name = self.chosen_run(path) if path else None
+        active = bool(name) and self.run_active(path, name)
+        verb = "Restart" if active else "Run"
+        label = (name or "").replace("&", "&&")  # not a shortcut key
+        self.run_button.setText(f"{verb} {label}".strip())
         self.run_button.setIcon(restart_icon() if active else run_icon())
-        self.run_button.setToolTip(f"{'Stop and start again' if active else 'Run'} in this session's worktree: {command}"
-                                   if command else "Run this repository's start command in the session's worktree")
+        self.run_button.setToolTip(
+            f"{'Stop and start again' if active else 'Run'} in this session's worktree: "
+            f"{commands.get(name) or self.runs[path, name].command}"
+            if name else "Run a command of this repository in the session's worktree")
+        self.run_stop_action.setText(f"Stop {label}".strip())
         self.run_stop_action.setEnabled(active)
+        menu = self.run_button.menu()
+        for action in self.run_actions:
+            menu.removeAction(action)
+            action.deleteLater()  # it may be the one that was just picked
+        listed = [*commands, *(n for _, n in (self.running(path) if path else []) if n not in commands)]
+        self.run_actions = []
+        for each in listed:
+            running = "  (running)" if self.run_active(path, each) else ""
+            action = QAction(each.replace("&", "&&") + running, menu, checkable=True, checked=each == name)
+            action.triggered.connect(lambda _=False, each=each: self.pick_run(each))
+            menu.insertAction(self.run_separator, action)
+            self.run_actions.append(action)
 
-    def ask_run_command(self):
-        """Have the user type the repository's start command; "" if there is none afterwards or they cancelled."""
+    def choose_run(self, path, name):
+        self.run_chosen[self.repo_key(path)] = name
+        self.settings.setValue("run_chosen", json.dumps(self.run_chosen))
+
+    def pick_run(self, name):
+        """A command picked from the menu: started, or only shown if it runs already."""
         path = self.current
-        name = os.path.basename(main_checkout(path) or path)
-        command, ok = QInputDialog.getText(self, "Start command", f"Command that starts {name}, run in the worktree:",
-                                           QLineEdit.Normal, self.run_command(path))
-        if not ok:
-            return ""
-        command = command.strip()
-        self.run_commands[self.repo_key(path)] = command
+        self.choose_run(path, name)
+        if not self.run_active(path, name):
+            self.run_app()
+            return
+        terminal, tabs = self.runs[path, name], self.tabs_of(path)
+        tabs.setCurrentWidget(terminal)
+        terminal.setFocus()
+        self.update_run_button()
+
+    def edit_run_commands(self):
+        """Have the user edit the repository's commands; False if they cancelled."""
+        path = self.current
+        repo = os.path.basename(main_checkout(path) or path)
+        dialog = RunCommandsDialog(self, repo, self.run_commands.get(self.repo_key(path), []))
+        if dialog.exec() != QDialog.Accepted:
+            return False
+        self.run_commands[self.repo_key(path)] = dialog.commands()
         self.settings.setValue("run_commands", json.dumps(self.run_commands))
         self.update_run_button()
-        return command
+        return True
 
     def run_app(self):
-        """Start the repository's command in the Run tab of the current worktree, anew if it is there already."""
+        """Start the chosen command in its Run tab of the current worktree, anew if it is there already."""
         path = self.current
-        command = self.run_command(path) or self.ask_run_command()
-        if not command:
+        if not self.chosen_run(path) and not (self.edit_run_commands() and self.chosen_run(path)):
             return
-        tabs, old = self.tabs_of(path), self.runs.get(path)
+        name = self.chosen_run(path)
+        tabs, old = self.tabs_of(path), self.runs.get((path, name))
+        command = self.commands_of(path).get(name) or old.command
+        self.choose_run(path, name)
         index = tabs.count()
         if old:
             index = tabs.indexOf(old)
             self.close_shell(tabs, old)  # stopped before the new one starts: both would want the same port
-        terminal = self.runs[path] = Terminal(path, run_argv(command))
+        terminal = self.runs[path, name] = Terminal(path, run_argv(command))
+        terminal.command = command  # what it runs, also after the list was edited
         self.wire_keys(terminal)
         terminal.pty.ended.connect(lambda: self.on_run_ended(terminal, "The command has ended"))
-        tabs.setCurrentIndex(tabs.insertTab(index, terminal, "Run"))
+        tabs.setCurrentIndex(tabs.insertTab(index, terminal, f"Run: {name.replace('&', '&&')}"))
         self.stack.setCurrentWidget(tabs)
         terminal.setFocus()
         self.update_tab_keys()
@@ -743,22 +811,24 @@ class Cockpit(QMainWindow):
         self.update_run_button()
 
     def stop_run(self):
-        """Stop the current worktree's Run command; its tab stays, with the output."""
+        """Stop the chosen command of the current worktree; its tab stays, with the output."""
         path = self.current
-        if self.may_stop_run(path) and self.run_active(path):  # it may have ended while the user was asked
-            self.runs[path].pty.stop(tree=True)
-            self.on_run_ended(self.runs[path], "Stopped")
+        name = self.chosen_run(path)
+        if self.may_stop_run(path, name) and self.run_active(path, name):  # it may have ended while the user was asked
+            self.runs[path, name].pty.stop(tree=True)
+            self.on_run_ended(self.runs[path, name], "Stopped")
 
-    def run_warning(self, paths):
-        """What stopping the Run tabs of these worktrees means."""
-        names = "\n".join(f"{self.sessions[path]['name']}: {self.run_command(path)}" for path in paths)
+    def run_warning(self, keys):
+        """What stopping these Run tabs, (worktree, name) each, means."""
+        names = "\n".join(f"{self.sessions[path]['name']}: {self.runs[path, name].command}" for path, name in keys)
         return (f"The Run command is still running in:\n\n{names}\n\nIt will be stopped, and all it does with it: "
                 "if it is a trading app, its stop-loss orders no longer trigger.")
 
-    def may_stop_run(self, path):
-        """Ask before the Run command of that worktree is stopped, if it is running."""
-        return not self.run_active(path) or QMessageBox.question(
-            self, "Stop Run", self.run_warning([path]) + "\n\nStop it?") == QMessageBox.Yes
+    def may_stop_run(self, path, name=None):
+        """Ask before commands of that worktree are stopped, if any is running; all of them without a name."""
+        keys = self.running(path, name)
+        return not keys or QMessageBox.question(
+            self, "Stop Run", self.run_warning(keys) + "\n\nStop it?") == QMessageBox.Yes
 
     def drop_tabs(self, path):
         """Stop everything running for that worktree."""
@@ -920,8 +990,9 @@ class Cockpit(QMainWindow):
         self.list.blockSignals(False)
         self.show_session(path, prompt)
 
-    def run(self, title, cwd, argv, then):
-        """Run argv in cwd without blocking the window; then(code, output)."""
+    def run(self, title, cwd, argv, then, about=""):
+        """Run argv in cwd without blocking the window; then(code, output). The status bar shows it meanwhile, as
+        the task returned."""
         proc = QProcess(self)
         proc.setWorkingDirectory(cwd)
         proc.setProcessChannelMode(QProcess.MergedChannels)
@@ -929,14 +1000,15 @@ class Cockpit(QMainWindow):
         def done(code, _status=None):
             out = bytes(proc.readAll()).decode("utf-8", errors="replace").strip()
             proc.deleteLater()
-            self.statusBar().clearMessage()
+            self.tasks_strip.stop(task, not code)
             then(code, out)
 
         proc.finished.connect(done)
         proc.errorOccurred.connect(lambda _: done(1) if proc.state() == QProcess.NotRunning else None)
-        self.statusBar().showMessage(f"{title}…")
+        task = self.tasks_strip.start(title, about)
         proc.start(argv[0], argv[1:])
         proc.closeWriteChannel()
+        return task
 
     def restart(self):
         """Quit, asking as closing does, and start the app again: it reopens the session shown now."""
@@ -955,7 +1027,7 @@ class Cockpit(QMainWindow):
         busy = [name for path, name in names.items() if self.working(path)]  # a background shell dies with Claude too
         busy += [f"Bot: {t['name']}" for t in bots.load() if t["id"] in self.runner.running]
         warnings = ["Claude is not finished in:\n\n" + "\n".join(busy)] if busy else []
-        running = [path for path in self.runs if self.run_active(path)]
+        running = self.running()
         if running:
             warnings.insert(0, self.run_warning(running))
         if warnings and QMessageBox.question(

@@ -326,7 +326,12 @@ def test_commands_are_sent_only_to_an_idle_claude(two, monkeypatch):
 def test_ai_commit_leaves_the_chat_alone(two, monkeypatch, model):
     window, status = two
     sent, started, shown = [], [], []
-    monkeypatch.setattr(window, "run", lambda title, cwd, argv, then: started.append((cwd, argv, then)))
+    def run(title, cwd, argv, then, about=""):
+        task = window.tasks_strip.start(title, about)
+        started.append((cwd, argv, lambda code, out: (window.tasks_strip.stop(task, not code), then(code, out))))
+        return task
+
+    monkeypatch.setattr(window, "run", run)
     monkeypatch.setattr(main_window.QMessageBox, "information", lambda parent, title, text: shown.append(text))
     window.terminals["/tmp/a"] = chat = main_window.QWidget()
     chat.pty = SimpleNamespace(input=sent.append, exited=False)
@@ -340,6 +345,9 @@ def test_ai_commit_leaves_the_chat_alone(two, monkeypatch, model):
     window.commit_button.trigger()
     window.refresh()
     assert not window.commit_button.isEnabled()  # until it is done
+    assert window.commit_button.text() == "Committing… 0:00" and "AI Commit" in window.tasks_strip.text()
+    window.statusBar().showMessage("something else")  # does not replace the task
+    assert not window.tasks_strip.isHidden()
     (cwd, argv, then), = started
     assert cwd == "/tmp/a" and argv[:3] == ["claude", "-p", main_window.COMMIT_PROMPT]
     assert (argv[argv.index("--model") + 1] if "--model" in argv else "") == model and "--fork-session" in argv
@@ -347,6 +355,7 @@ def test_ai_commit_leaves_the_chat_alone(two, monkeypatch, model):
 
     then(0, "Committed abc123")
     assert shown == ["Committed abc123"] and window.commit_button.isEnabled()
+    assert window.commit_button.text() == "AI Commit" and window.tasks_strip.isHidden()
 
 
 def test_keys_move_between_sessions(two):
@@ -942,20 +951,31 @@ def runnable(app, monkeypatch, tmp_path):
     return SimpleNamespace(window=window, main=main, tree=tree, started=started, disposed=disposed)
 
 
-def answer(monkeypatch, *commands):
-    """Type these into the start command dialog, one each time; None cancels. Returns what it showed."""
-    left, shown = list(commands), []
+def answer(monkeypatch, *edits):
+    """Edit the commands dialog like this, once each time: a command line, rows of (name, command), or None to cancel.
+    Returns the rows it showed."""
+    left, shown = list(edits), []
 
-    def get_text(parent, title, label, echo, text):
-        shown.append(text)
-        command = left.pop(0)
-        return command or "", command is not None
+    class Dialog(main_window.RunCommandsDialog):
+        def exec(self):
+            shown.append(self.commands())
+            rows = left.pop(0)
+            if rows is None:
+                return main_window.QDialog.Rejected
+            self.table.setRowCount(0)
+            for row in [("app", rows)] if isinstance(rows, str) else rows:
+                self.add(*row)
+            return main_window.QDialog.Accepted
 
-    monkeypatch.setattr(main_window.QInputDialog, "getText", get_text)
+    monkeypatch.setattr(main_window, "RunCommandsDialog", Dialog)
     return shown
 
 
-def test_start_command_is_asked_for_once_per_repository_and_can_be_changed(runnable, monkeypatch):
+def titles(tabs):
+    return [tabs.tabText(i) for i in range(tabs.count())]
+
+
+def test_run_commands_are_asked_for_once_per_repository_and_can_be_changed(runnable, monkeypatch):
     window = runnable.window
     assert not window.run_button.isEnabled()
     shown = answer(monkeypatch, None, r".\start.cmd -Restart", "other")
@@ -967,9 +987,53 @@ def test_start_command_is_asked_for_once_per_repository_and_can_be_changed(runna
     window.run_button.click()  # another worktree of the same repository
     assert runnable.started == [(path, r".\start.cmd -Restart") for path in (runnable.main, runnable.tree)]
     window.run_edit_action.trigger()
-    assert shown == ["", "", r".\start.cmd -Restart"] and len(runnable.started) == 2  # changing it runs nothing
+    assert shown == [[], [], [["app", r".\start.cmd -Restart"]]] and len(runnable.started) == 2  # editing runs nothing
     window.settings.sync()
-    assert main_window.Cockpit().run_command(runnable.main) == "other"
+    assert main_window.Cockpit().commands_of(runnable.main) == {"app": "other"}
+
+
+def test_a_start_command_saved_alone_becomes_the_first_of_the_list(runnable):
+    window = runnable.window
+    window.settings.setValue("run_commands", main_window.json.dumps({window.repo_key(runnable.main): "serve"}))
+    assert main_window.Cockpit().commands_of(runnable.main) == {"app": "serve"}
+
+
+def test_commands_run_side_by_side_each_in_its_tab(runnable, monkeypatch):
+    window = runnable.window
+    button, stop = window.run_button, window.run_stop_action
+    answer(monkeypatch, [("dev", "serve"), ("test", "pytest")])
+    monkeypatch.setattr(main_window.QMessageBox, "question", lambda *a: main_window.QMessageBox.Yes)
+    window.select(runnable.main)
+    tabs = window.tabs[runnable.main]
+    button.click()  # the first of the list
+    window.run_actions[1].trigger()
+    assert titles(tabs) == ["Claude", "Run: dev", "Run: test"] and button.text() == "Restart test"
+    assert [command for _, command in runnable.started] == ["serve", "pytest"] and not runnable.disposed
+
+    window.run_actions[0].trigger()  # it runs: shown, not started again
+    assert tabs.currentWidget() is window.runs[runnable.main, "dev"] and len(runnable.started) == 2
+    assert button.text() == "Restart dev"
+    stop.trigger()  # only the chosen one
+    assert window.running() == [(runnable.main, "test")] and button.text() == "Run dev"
+
+
+def test_a_command_removed_from_the_list_can_be_stopped_while_it_runs(runnable, monkeypatch):
+    window = runnable.window
+    answer(monkeypatch, [("dev", "serve")], [("test", "pytest")])
+    monkeypatch.setattr(main_window.QMessageBox, "question", lambda *a: main_window.QMessageBox.Yes)
+    window.select(runnable.main)
+    window.run_button.click()
+    window.run_edit_action.trigger()
+    assert window.run_button.text() == "Restart dev" and len(window.run_actions) == 2
+    window.run_stop_action.trigger()
+    assert window.run_button.text() == "Run test" and len(window.run_actions) == 1
+
+
+def test_the_commands_dialog_names_and_numbers_the_rows(app):
+    dialog = main_window.RunCommandsDialog(None, "repo", [("a", "one"), ("a", "two")])
+    dialog.add("", "npm run dev")
+    dialog.add("empty", " ")
+    assert dialog.commands() == [["a", "one"], ["a 2", "two"], ["npm", "npm run dev"]]
 
 
 def test_run_again_restarts_in_the_same_tab(runnable, monkeypatch):
@@ -980,12 +1044,12 @@ def test_run_again_restarts_in_the_same_tab(runnable, monkeypatch):
     window.run_button.click()
     window.new_shell()
     for ended in (False, True):
-        old = window.runs[runnable.main]
+        old = window.runs[runnable.main, "app"]
         old.pty.exited = ended
-        assert [tabs.tabText(i) for i in range(tabs.count())] == ["Claude", "Run", "Terminal"]  # also once it ended
+        assert titles(tabs) == ["Claude", "Run: app", "Terminal"]  # also once it ended
         window.run_button.click()
-        assert runnable.disposed[-1] is old and tabs.currentWidget() is window.runs[runnable.main] is not old
-        assert [tabs.tabText(i) for i in range(tabs.count())] == ["Claude", "Run", "Terminal"]
+        assert runnable.disposed[-1] is old and tabs.currentWidget() is window.runs[runnable.main, "app"] is not old
+        assert titles(tabs) == ["Claude", "Run: app", "Terminal"]
 
 
 def test_stopping_a_running_command_is_asked_first(runnable, monkeypatch):
@@ -1002,7 +1066,7 @@ def test_stopping_a_running_command_is_asked_first(runnable, monkeypatch):
     tabs.tabCloseRequested.emit(1)
     assert len(asked) == 2 and tabs.count() == 2 and not runnable.disposed
 
-    window.runs[runnable.main].pty.exited = True  # nothing to lose any more
+    window.runs[runnable.main, "app"].pty.exited = True  # nothing to lose any more
     tabs.tabCloseRequested.emit(1)
     assert len(asked) == 2 and tabs.count() == 1 and not window.runs
 
@@ -1021,21 +1085,21 @@ def test_run_button_says_what_a_click_does(runnable, monkeypatch):
     window.select(runnable.main)
     assert (button.text(), stop.isEnabled()) == ("Run", False)
     button.click()
-    assert (button.text(), stop.isEnabled()) == ("Restart", True)
+    assert (button.text(), stop.isEnabled()) == ("Restart app", True)
     window.select(runnable.tree)  # nothing runs there
-    assert (button.text(), stop.isEnabled()) == ("Run", False)
+    assert (button.text(), stop.isEnabled()) == ("Run app", False)
     window.select(runnable.main)
     stop.trigger()  # not confirmed
-    assert button.text() == "Restart" and window.run_active(runnable.main)
+    assert button.text() == "Restart app" and window.run_active(runnable.main)
 
     reply[0] = main_window.QMessageBox.Yes
     stop.trigger()
-    assert (button.text(), stop.isEnabled()) == ("Run", False)
+    assert (button.text(), stop.isEnabled()) == ("Run app", False)
     assert window.tabs[runnable.main].count() == 2 and not runnable.disposed  # the output stays
     button.click()
-    assert button.text() == "Restart"
+    assert button.text() == "Restart app"
     window.tabs[runnable.main].tabCloseRequested.emit(1)
-    assert button.text() == "Run"
+    assert button.text() == "Run app"
 
 
 def test_clean_up_leaves_out_a_session_with_a_running_command(runnable, monkeypatch):

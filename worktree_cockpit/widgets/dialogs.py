@@ -1,11 +1,11 @@
-"""The dialogs: a suggested session, the unfinished work, the clean-up, and the settings."""
+"""The dialogs: a suggested session, the unfinished work, the clean-up, the Run commands, and the settings."""
 import os
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QFontInfo
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFontComboBox, QFormLayout,
-                               QGroupBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox, QTreeWidget,
-                               QTreeWidgetItem, QVBoxLayout, QWidget)
+                               QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton, QSpinBox,
+                               QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from worktree_cockpit.sessions import ASK_DIR, COMMIT_MODELS, checkout_for
 from worktree_cockpit.widgets import theme
@@ -47,6 +47,62 @@ class SuggestionDialog(QDialog):
         self.buttons.button(QDialogButtonBox.Ok).setText("Go to Session" if exists else "OK")
         note = "This worktree already has a session. Not sent" if exists else "First message"
         self.message.setText(f"{note}: {self.prompt}")
+
+
+class RunCommandsDialog(QDialog):
+    """The commands the Run button offers in a repository, a name and a command line each."""
+
+    def __init__(self, parent, repo, commands):
+        super().__init__(parent)
+        self.setWindowTitle("Run commands")
+        self.resize(700, 300)
+        self.table = QTableWidget(0, 2)
+        self.table.setHorizontalHeaderLabels(["Name", "Command"])
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.table.verticalHeader().hide()
+        for name, command in commands:
+            self.add(name, command)
+        add = QPushButton("Add", clicked=lambda: self.table.editItem(self.add()), autoDefault=False)
+        remove = QPushButton("Remove", clicked=lambda: self.table.removeRow(self.table.currentRow()),
+                             autoDefault=False)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        row = QHBoxLayout()
+        row.addWidget(add)
+        row.addWidget(remove)
+        row.addStretch(1)
+        row.addWidget(buttons)
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel(f"Commands of {repo}, run in the session's worktree:"))
+        lay.addWidget(self.table)
+        lay.addLayout(row)
+        if not commands:
+            self.add()
+
+    def add(self, name="", command=""):
+        """A new row; returns its first cell."""
+        row = self.table.rowCount()
+        self.table.insertRow(row)
+        for column, text in enumerate((name, command)):
+            self.table.setItem(row, column, QTableWidgetItem(text))
+        self.table.setCurrentCell(row, 0)
+        return self.table.item(row, 0)
+
+    def commands(self):
+        """[name, command] of each row with a command. A name left out is taken from it, a repeated one numbered."""
+        found = {}
+        for row in range(self.table.rowCount()):
+            name, command = (self.table.item(row, column).text().strip() for column in (0, 1))
+            if not command:
+                continue
+            name = base = name or os.path.basename(command.split()[0])
+            number = 1
+            while name in found:
+                number += 1
+                name = f"{base} {number}"
+            found[name] = command
+        return [list(pair) for pair in found.items()]
 
 
 class UnfinishedDialog(QDialog):

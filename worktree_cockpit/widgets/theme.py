@@ -67,6 +67,7 @@ QSplitter::handle {{ background: transparent; }}
 QSplitter::handle:horizontal {{ width: 6px; }}
 QSplitter::handle:vertical {{ height: 6px; }}
 QToolBar {{ border: none; spacing: 4px; padding: 3px; }}
+QLabel#tasks {{ background: {t.selection}; color: {t.strong}; border-radius: 6px; padding: 3px 10px; }}
 QPushButton {{ background: {t.raised}; border: 1px solid {t.border}; border-radius: 6px; padding: 5px 12px; }}
 QPushButton:hover {{ border-color: {t.accent}; }}
 QPushButton:pressed {{ background: {t.border}; }}

@@ -54,11 +54,13 @@ cd cockpit
   of that repository's tasks pause until you press **Continue**; double-click it to read why and open its
   conversation. A bot waits while a Claude is working in the folder, but does not stop you from using it meanwhile.
 - **Terminal** opens a shell (PowerShell on Windows) in the session's worktree.
-- **Run** starts the repository's app, in a tab named Run in the session's worktree. It asks for the start command the
-  first time and keeps one per repository, such as `.\start.cmd -Restart`; **Edit start command…** in the
-  button's menu changes it, for the next run. The command is a line for the shell (PowerShell on Windows). While it
-  runs, the button reads **Restart** and starts it anew in the same tab; **Stop** in the menu only stops it. When the
-  command ends, the tab stays open with its output.
+- **Run** starts a command of the repository, in a tab of its own in the session's worktree. A repository has a list of
+  commands, each with a name, such as `app` for `.\start.cmd -Restart` and `test` for `uv run pytest`. **Run** asks for
+  them the first time; **Edit commands…** in the button's menu changes them, for the next run. Each command is a line for
+  the shell (PowerShell on Windows). The menu lists them: picking one starts it, or shows its tab if it runs already, and
+  the button then stands for it. Several can run at the same time. While the chosen one runs, the button reads
+  **Restart** and starts it anew in the same tab; **Stop** in the menu only stops it. When a command ends, its tab stays
+  open with its output.
   Closing the app, the tab or the session stops the command and everything it started. If it is a trading app, its
   stop-loss orders then no longer trigger, so Cockpit asks first while the command is running.
 - Closing the app stops Claude. Picking the session again resumes the conversation, and the app opens on the session
