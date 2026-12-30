@@ -1,11 +1,13 @@
 """A command on a pseudo terminal: a pty on Linux and macOS, ConPTY (through pywinpty) on Windows.
 
 Console(cwd, argv, env, rows, cols) has pid, fileno() for a QSocketNotifier, read() (bytes, or None at the end),
-write(text), resize(rows, cols) and stop()."""
+write(text), resize(rows, cols) and stop(tree): tree also ends the processes the command started."""
 import os
 import sys
 
 if sys.platform == "win32":
+    import subprocess
+
     from winpty import PtyProcess
 
     class Console:
@@ -36,7 +38,13 @@ if sys.platform == "win32":
             except OSError:
                 pass
 
-        def stop(self):
+        def stop(self, tree=False):
+            if tree:  # close() ends only the command itself: what it started, in a window of its own say, lives on
+                try:
+                    subprocess.run(["taskkill", "/PID", str(self.pid), "/T", "/F"], capture_output=True, timeout=10,
+                                   creationflags=subprocess.CREATE_NO_WINDOW)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
             try:
                 self.process.close(force=True)
             except OSError:
@@ -77,8 +85,8 @@ else:
         def resize(self, rows, cols):
             fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
-        def stop(self):
-            """Hang up and reap."""
+        def stop(self, tree=False):
+            """Hang up, which reaches the processes the command started too, and reap."""
             os.close(self.fd)  # the hangup
             try:
                 os.kill(self.pid, signal.SIGHUP)
