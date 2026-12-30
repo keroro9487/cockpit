@@ -9,7 +9,7 @@ import pytest
 from PySide6.QtCore import QPoint, QPointF, QSettings
 from PySide6.QtGui import QAction, QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialogButtonBox, QStyleOptionViewItem
+from PySide6.QtWidgets import QApplication, QStyleOptionViewItem
 
 from worktree_cockpit import bots, crash, rename, sessions
 from worktree_cockpit import window as main_window
@@ -234,11 +234,8 @@ def test_an_existing_session_is_offered_instead_of_a_new_one(app, monkeypatch, t
     window.form.branch.setCurrentText("other")
     assert window.new_button.text() == "New Session"
 
-    dialog = main_window.SuggestionDialog(window, [repo], window.sessions, repo, "", "fix it")
-    ok = dialog.buttons.button(QDialogButtonBox.Ok)
-    assert ok.text() == "Go to Session" and "Not sent: fix it" in dialog.message.text()
-    dialog.form.branch.setCurrentText("other")
-    assert ok.text() == "OK" and dialog.message.text() == "First message: fix it"
+    window.new_session(repo, "", "fix it")
+    assert window.statusBar().currentMessage().endswith("not sent: fix it")
 
     window.form.branch.setCurrentText("")
     window.remove(next(iter(window.sessions)))
@@ -358,6 +355,27 @@ def test_ai_commit_leaves_the_chat_alone(two, monkeypatch, model):
     assert window.commit_button.text() == "AI Commit" and window.tasks_strip.isHidden()
 
 
+def test_git_commands_show_in_the_status_strip(two, monkeypatch, tmp_path):
+    window, _ = two
+    warned = []
+    monkeypatch.setattr(git_pane.QMessageBox, "warning", lambda parent, title, text: warned.append(title))
+
+    window.git.run_git("Push", str(tmp_path), ["push"])  # not a repository: fails
+    assert "Push" in window.tasks_strip.text() and not window.tasks_strip.isHidden()
+    wait_for(QApplication.instance(), lambda: warned)
+    assert window.tasks_strip.isHidden()
+
+
+def test_a_failed_search_leaves_nothing_in_the_status_strip(two, monkeypatch):
+    window, _ = two
+    warned = []
+    monkeypatch.setattr(main_window.QMessageBox, "warning", lambda parent, title, text: warned.append(text))
+    monkeypatch.setattr(window.finder, "run", lambda work, then: then(work()))
+
+    window.look(window.finder, "Looking", lambda: 1 / 0, lambda result: None)
+    assert warned == ["division by zero"] and window.tasks_strip.isHidden()
+
+
 def test_keys_move_between_sessions(two):
     window, status = two
     window.select("/tmp/a")
@@ -386,11 +404,11 @@ def test_filter_hides_sessions_and_keys_skip_them(two):
     assert window.current == "/tmp/a"
 
 
-def test_suggested_session_is_shown_once_and_starts_on_ok(app, monkeypatch, tmp_path, capsys):
+def test_suggested_session_starts_once_without_asking(app, monkeypatch, tmp_path, capsys):
     repo = str(tmp_path / "work/fresh")
     subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
     monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
-    started, shown = [], []
+    started = []
     monkeypatch.setattr(main_window.Cockpit, "select", lambda self, path, prompt="": started.append((path, prompt)))
     main_window.QSettings("worktree_cockpit", "cockpit").setValue("repos", [repo])
     window = main_window.Cockpit()
@@ -399,16 +417,8 @@ def test_suggested_session_is_shown_once_and_starts_on_ok(app, monkeypatch, tmp_
     assert repo in capsys.readouterr().out
     cli_new.main(["--repo", "fresh", "--prompt", "fix\n  it"])
 
-    def confirm(dialog):
-        window.take_request()  # poll() while the dialog is open
-        shown.append((*dialog.form.choice(), dialog.message.text()))
-        assert not any(b.autoDefault() or b.isDefault() for b in dialog.buttons.buttons())
-        return main_window.QDialog.Accepted
-
-    monkeypatch.setattr(main_window.SuggestionDialog, "exec", confirm)
     window.take_request()
     window.take_request()
-    assert shown == [(repo, "", "First message: fix it")]
     assert started == [(repo, "fix it")]
 
 
@@ -975,27 +985,31 @@ def titles(tabs):
     return [tabs.tabText(i) for i in range(tabs.count())]
 
 
-def test_run_commands_are_asked_for_once_per_repository_and_can_be_changed(runnable, monkeypatch):
+def test_each_session_has_its_own_run_commands(runnable, monkeypatch):
     window = runnable.window
     assert not window.run_button.isEnabled()
-    shown = answer(monkeypatch, None, r".\start.cmd -Restart", "other")
+    shown = answer(monkeypatch, None, "serve", "other", "changed")
     window.select(runnable.main)
     window.run_button.click()  # cancelled
     assert not runnable.started and not window.runs
     window.run_button.click()
     window.select(runnable.tree)
-    window.run_button.click()  # another worktree of the same repository
-    assert runnable.started == [(path, r".\start.cmd -Restart") for path in (runnable.main, runnable.tree)]
+    assert window.run_button.text() == "Run"  # not the command of main
+    window.run_button.click()  # offered what main has, then changed
+    assert runnable.started == [(runnable.main, "serve"), (runnable.tree, "other")]
     window.run_edit_action.trigger()
-    assert shown == [[], [], [["app", r".\start.cmd -Restart"]]] and len(runnable.started) == 2  # editing runs nothing
+    assert shown == [[], [], [["app", "serve"]], [["app", "other"]]] and len(runnable.started) == 2  # runs nothing
     window.settings.sync()
-    assert main_window.Cockpit().commands_of(runnable.main) == {"app": "other"}
+    again = main_window.Cockpit()
+    assert again.commands_of(runnable.main) == {"app": "serve"}
+    assert again.commands_of(runnable.tree) == {"app": "changed"}
 
 
 def test_a_start_command_saved_alone_becomes_the_first_of_the_list(runnable):
     window = runnable.window
-    window.settings.setValue("run_commands", main_window.json.dumps({window.repo_key(runnable.main): "serve"}))
-    assert main_window.Cockpit().commands_of(runnable.main) == {"app": "serve"}
+    repo = window.repo_key(runnable.main)
+    window.settings.setValue("run_commands", main_window.json.dumps({repo: "serve"}))
+    assert main_window.Cockpit().run_commands[repo] == [["app", "serve"]]
 
 
 def test_commands_run_side_by_side_each_in_its_tab(runnable, monkeypatch):
@@ -1086,8 +1100,8 @@ def test_run_button_says_what_a_click_does(runnable, monkeypatch):
     assert (button.text(), stop.isEnabled()) == ("Run", False)
     button.click()
     assert (button.text(), stop.isEnabled()) == ("Restart app", True)
-    window.select(runnable.tree)  # nothing runs there
-    assert (button.text(), stop.isEnabled()) == ("Run app", False)
+    window.select(runnable.tree)  # nothing runs there, and it has no commands of its own
+    assert (button.text(), stop.isEnabled()) == ("Run", False)
     window.select(runnable.main)
     stop.trigger()  # not confirmed
     assert button.text() == "Restart app" and window.run_active(runnable.main)

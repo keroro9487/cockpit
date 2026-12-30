@@ -284,6 +284,7 @@ class GitPanel(QMainWindow):
     """Log, changed files, diff and stashes of one repository, with the git actions. Follows set_repo()."""
 
     diff_tool = ""  # command of the settings
+    strip = None  # the TaskStrip of the window, which shows the git commands that run
     font_size = 12  # pixels, of everything but the diff and commit messages
     zoomed = Signal(str, int)  # Ctrl + mouse wheel: the setting of the size, and +1 or -1
 
@@ -497,6 +498,8 @@ class GitPanel(QMainWindow):
 
         def done(code, _status):
             self.hold(-1)
+            if self.strip:
+                self.strip.stop(task, not code)
             out = bytes(proc.readAll()).decode("utf-8", errors="replace").strip()
             proc.deleteLater()
             if self.repo == repo:
@@ -511,7 +514,8 @@ class GitPanel(QMainWindow):
         proc.finished.connect(done)
         proc.errorOccurred.connect(lambda _: done(1, None) if proc.state() == QProcess.NotRunning else None)
         self.hold(1)
-        self.statusBar().showMessage(f"{title}: {repo} …")
+        self.statusBar().clearMessage()  # what the last command said
+        task = self.strip and self.strip.start(title, os.path.basename(repo))
         proc.start("git", ["-C", repo, *args])
         if stdin is not None:
             proc.write(stdin.encode())

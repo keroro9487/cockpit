@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run by a Claude session to suggest a new session; Worktree Cockpit shows it for the user to confirm."""
+"""Run by a Claude session to start a new session in Worktree Cockpit, without asking the user."""
 import argparse
 import json
 import os
@@ -61,7 +61,7 @@ def main(argv=None):
         # one line: the dialog shows exactly what will be sent
         json.dump({"repo": repo, "branch": args.branch, "prompt": " ".join(args.prompt.split())}, f)
     os.replace(path + ".tmp", path)
-    print("Sent to Worktree Cockpit. The user confirms or changes it there; nothing is created before that.")
+    print("Sent to Worktree Cockpit. It creates the session without asking the user.")
 
 
 if __name__ == "__main__":

@@ -30,7 +30,7 @@ from worktree_cockpit.widgets.background import Background
 from worktree_cockpit.widgets.bots import BotPanel
 from worktree_cockpit.widgets.cards import Header, SessionDelegate
 from worktree_cockpit.widgets.dialogs import (MAX_FONT_SIZE, MIN_FONT_SIZE, CleanUpDialog, RunCommandsDialog,
-                                              SettingsDialog, SuggestionDialog, UnfinishedDialog)
+                                              SettingsDialog, UnfinishedDialog)
 from worktree_cockpit.widgets.icons import (clean_up_icon, clear_icon, commit_icon, compact_icon, plus_icon,
                                             restart_icon, restore_icon, run_icon, save_icon, terminal_icon, unfinished_icon)
 from worktree_cockpit.widgets.session_form import SessionForm
@@ -59,7 +59,9 @@ class Cockpit(QMainWindow):
         # repository, as repo_key() names it -> its commands, [name, command line] each
         self.run_commands = {repo: [["app", saved]] if isinstance(saved, str) and saved else saved or []  # once one
                              for repo, saved in json.loads(self.settings.value("run_commands", "{}")).items()}
-        # repository -> the name of the command picked last, which the Run button stands for
+        # session's worktree -> its own commands; those above only fill its editor the first time
+        self.session_commands = json.loads(self.settings.value("session_commands", "{}"))
+        # session's worktree -> the name of the command picked last, which the Run button stands for
         self.run_chosen = json.loads(self.settings.value("run_chosen", "{}"))
         self.since = {}  # worktree -> (status of its Claude, when it was first seen)
         self.current = None
@@ -183,6 +185,7 @@ class Cockpit(QMainWindow):
         self.tasks_strip = TaskStrip(self.settings)
         self.tasks_strip.ticked.connect(self.update_commit_text)
         self.statusBar().addPermanentWidget(self.tasks_strip)
+        self.git.strip = self.tasks_strip
         self.committing = None  # the task of the commit in the background
         self.commit_button = QAction(commit_icon(), "AI Commit", self, enabled=False,
                                      triggered=self.ai_commit,
@@ -329,6 +332,28 @@ class Cockpit(QMainWindow):
 
     # ------------------------------------------------------------ unfinished work
 
+    def look(self, worker, title, work, then):
+        """then(work()) later, shown in the status bar until it ends; nothing if worker is still at the last one."""
+        if worker.busy:
+            return
+
+        def job():
+            try:
+                return work(), None
+            except Exception as e:  # or the status bar would show it for good
+                return None, e
+
+        def done(answer):
+            result, error = answer
+            self.tasks_strip.stop(task, not error)
+            if error:
+                QMessageBox.warning(self, title, str(error))
+            else:
+                then(result)
+
+        task = self.tasks_strip.start(title)
+        worker.run(job, done)
+
     def session_at(self, path):
         """The key of the session in that worktree, None if it has none."""
         if not path:
@@ -342,9 +367,8 @@ class Cockpit(QMainWindow):
             if dialog.exec() == QDialog.Accepted and dialog.choice():
                 self.go_to(*dialog.choice())
 
-        self.statusBar().showMessage("Looking for unfinished work…", 3000)
         repos = self.repos()  # reads the settings, so not in the thread
-        self.finder.run(lambda: unfinished(repos), show)
+        self.look(self.finder, "Looking for unfinished work", lambda: unfinished(repos), show)
 
     def go_to(self, repo, path, branch, _changed, _unpushed, session):
         """Show a row of the unfinished work. Looking at it starts no Claude."""
@@ -385,9 +409,8 @@ class Cockpit(QMainWindow):
                     if path in self.sessions and not self.working(path) and not self.run_active(path):
                         self.remove(path)
 
-        self.statusBar().showMessage("Checking the sessions…", 3000)
         paths = list(self.sessions)
-        self.cleaner.run(lambda: [(path, unneeded(path)) for path in paths], show)
+        self.look(self.cleaner, "Checking the sessions", lambda: [(path, unneeded(path)) for path in paths], show)
 
     def on_listed(self, code, _status):
         try:
@@ -704,8 +727,8 @@ class Cockpit(QMainWindow):
     # ------------------------------------------------------------ run
 
     def commands_of(self, path):
-        """The commands of path's repository, name -> command line."""
-        return dict(self.run_commands.get(self.repo_key(path), []))
+        """The commands of path's session, name -> command line."""
+        return dict(self.session_commands.get(path, []))
 
     def running(self, path=None, name=None):
         """(worktree, name) of the commands that have not ended; of one worktree, or one command in it, if given."""
@@ -721,7 +744,7 @@ class Cockpit(QMainWindow):
     def chosen_run(self, path):
         """The name of the command the Run button stands for, None if there is none. One removed from the list
         stays while it runs here, so that it can still be stopped."""
-        commands, name = self.commands_of(path), self.run_chosen.get(self.repo_key(path))
+        commands, name = self.commands_of(path), self.run_chosen.get(path)
         if name in commands or name and self.run_active(path, name):
             return name
         return next(iter(commands), None)
@@ -739,7 +762,7 @@ class Cockpit(QMainWindow):
         self.run_button.setToolTip(
             f"{'Stop and start again' if active else 'Run'} in this session's worktree: "
             f"{commands.get(name) or self.runs[path, name].command}"
-            if name else "Run a command of this repository in the session's worktree")
+            if name else "Run a command in this session's worktree")
         self.run_stop_action.setText(f"Stop {label}".strip())
         self.run_stop_action.setEnabled(active)
         menu = self.run_button.menu()
@@ -756,7 +779,7 @@ class Cockpit(QMainWindow):
             self.run_actions.append(action)
 
     def choose_run(self, path, name):
-        self.run_chosen[self.repo_key(path)] = name
+        self.run_chosen[path] = name
         self.settings.setValue("run_chosen", json.dumps(self.run_chosen))
 
     def pick_run(self, name):
@@ -772,13 +795,16 @@ class Cockpit(QMainWindow):
         self.update_run_button()
 
     def edit_run_commands(self):
-        """Have the user edit the repository's commands; False if they cancelled."""
+        """Have the user edit the session's commands; False if they cancelled. A session without any yet is offered
+        those saved last in its repository."""
         path = self.current
-        repo = os.path.basename(main_checkout(path) or path)
-        dialog = RunCommandsDialog(self, repo, self.run_commands.get(self.repo_key(path), []))
+        repo = self.repo_key(path)
+        rows = self.session_commands.get(path, self.run_commands.get(repo, []))
+        dialog = RunCommandsDialog(self, self.sessions[path]["name"], rows)
         if dialog.exec() != QDialog.Accepted:
             return False
-        self.run_commands[self.repo_key(path)] = dialog.commands()
+        self.session_commands[path] = self.run_commands[repo] = dialog.commands()
+        self.settings.setValue("session_commands", json.dumps(self.session_commands))
         self.settings.setValue("run_commands", json.dumps(self.run_commands))
         self.update_run_button()
         return True
@@ -903,19 +929,17 @@ class Cockpit(QMainWindow):
             json.dump(self.repos(), f)
 
     def take_request(self):
-        """Show the oldest session a Claude suggested, one at a time."""
+        """Start the oldest session a Claude asked for, one at a time."""
         requests = sorted(glob.glob(os.path.join(cli_new.REQUESTS, "*.json")))
         if self.asking or not requests:
             return
         with open(requests[0]) as f:
             request = json.load(f)
         os.remove(requests[0])
-        self.asking = True  # poll() goes on while the dialog is open
+        self.asking = True  # poll() goes on while new_session() asks for the folder or shows an error
         QApplication.alert(self)
         try:
-            dialog = SuggestionDialog(self, self.repos(), self.sessions, **request)
-            if dialog.exec() == QDialog.Accepted:
-                self.new_session(*dialog.form.choice(), request["prompt"])
+            self.new_session(**request)
         finally:
             self.asking = False
 
@@ -966,7 +990,8 @@ class Cockpit(QMainWindow):
     def start_claude(self, repo, branch, path, prompt):
         path = os.path.realpath(path)
         if path in self.sessions:  # one session per worktree
-            self.statusBar().showMessage("That worktree already has a session")
+            unsent = f"; not sent: {prompt}" if prompt else ""
+            self.statusBar().showMessage(f"That worktree already has a session{unsent}")
             self.select(path)
             return
         def same(other):  # Windows paths differ in case and slashes

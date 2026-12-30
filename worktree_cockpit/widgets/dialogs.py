@@ -1,4 +1,4 @@
-"""The dialogs: a suggested session, the unfinished work, the clean-up, the Run commands, and the settings."""
+"""The dialogs: the unfinished work, the clean-up, the Run commands, and the settings."""
 import os
 
 from PySide6.QtCore import Qt
@@ -7,52 +7,16 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog
                                QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton, QSpinBox,
                                QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from worktree_cockpit.sessions import ASK_DIR, COMMIT_MODELS, checkout_for
+from worktree_cockpit.sessions import ASK_DIR, COMMIT_MODELS
 from worktree_cockpit.widgets import theme
-from worktree_cockpit.widgets.session_form import SessionForm
 
 MIN_FONT_SIZE, MAX_FONT_SIZE = 8, 40  # pixels
 
 
-class SuggestionDialog(QDialog):
-    """A session a Claude suggested. It pops up by itself, so Enter must not confirm it."""
-
-    def __init__(self, parent, repos, sessions, repo, branch, prompt):
-        super().__init__(parent)
-        self.setWindowTitle("New Session, suggested by Claude")
-        self.resize(600, 0)
-        self.form = SessionForm(repos)
-        self.form.select_repo(repo)
-        self.form.branch.setCurrentText(branch)
-        self.message = QLabel(f"First message: {prompt}", wordWrap=True, visible=bool(prompt))
-        self.message.setTextFormat(Qt.PlainText)
-        self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        self.buttons.accepted.connect(self.accept)
-        self.buttons.rejected.connect(self.reject)
-        for button in self.buttons.buttons():
-            button.setAutoDefault(False)
-            button.setDefault(False)
-        lay = QVBoxLayout(self)
-        lay.addWidget(self.form)
-        lay.addWidget(self.message)
-        lay.addWidget(self.buttons)
-        self.sessions, self.prompt = sessions, prompt
-        self.form.repo.currentIndexChanged.connect(lambda _: self.check())  # after the form has read the branches
-        self.form.branch.currentTextChanged.connect(lambda _: self.check())
-        self.check()
-
-    def check(self):
-        """Say so when OK would only go to a session there is, which does not get the message."""
-        exists = checkout_for(*self.form.choice()) in self.sessions
-        self.buttons.button(QDialogButtonBox.Ok).setText("Go to Session" if exists else "OK")
-        note = "This worktree already has a session. Not sent" if exists else "First message"
-        self.message.setText(f"{note}: {self.prompt}")
-
-
 class RunCommandsDialog(QDialog):
-    """The commands the Run button offers in a repository, a name and a command line each."""
+    """The commands the Run button offers in a session, a name and a command line each."""
 
-    def __init__(self, parent, repo, commands):
+    def __init__(self, parent, session, commands):
         super().__init__(parent)
         self.setWindowTitle("Run commands")
         self.resize(700, 300)
@@ -74,7 +38,7 @@ class RunCommandsDialog(QDialog):
         row.addStretch(1)
         row.addWidget(buttons)
         lay = QVBoxLayout(self)
-        lay.addWidget(QLabel(f"Commands of {repo}, run in the session's worktree:"))
+        lay.addWidget(QLabel(f"Commands of {session}, run in its worktree:"))
         lay.addWidget(self.table)
         lay.addLayout(row)
         if not commands:
