@@ -1,7 +1,7 @@
 # Worktree Cockpit
 
 One desktop window that runs several Claude Code sessions side by side, each in its own git worktree.
-Left: sessions and the repository's to-do list. Center: the selected session's Claude, plus shell tabs.
+Left: sessions, and the repository's to-do list and bot tasks. Center: the selected session's Claude, plus shell tabs.
 Right: a git pane for its worktree, and a side chat.
 
 ## Requirements
@@ -47,6 +47,12 @@ cd cockpit
 - **Save** has Claude write a handoff note for the worktree: what is done, what remains, decisions and pitfalls.
   **Restore** has a later conversation read it, check it against git and wait for your go-ahead. The note is in
   `~/.local/state/worktree_cockpit/handoff/`, outside the repository; Claude may ask for permission to use it.
+- **Bots** (tab beside the to-do list): prompts that a headless Claude runs in the repository on a schedule, every
+  so many hours or daily, in the repository folder or in each worktree. They run only while the app is open; missed
+  runs are made up once. Nobody is asked during a run: a tool that neither the task nor your Claude settings allow is
+  denied, and by default a task only reads. One task of a repository runs at a time. When one needs you or fails, all
+  of that repository's tasks pause until you press **Continue**; double-click it to read why and open its
+  conversation. A bot waits while a Claude is working in the folder, but does not stop you from using it meanwhile.
 - **Terminal** opens a shell (PowerShell on Windows) in the session's worktree.
 - Closing the app stops Claude. Picking the session again resumes the conversation, and the app opens on the session
   you were on last. **Restart** in the toolbar does both, to pick up a new version of the app.
@@ -83,8 +89,9 @@ light one there with `/theme`.
 |---|---|
 | `worktree_cockpit/window.py` | the main window |
 | `worktree_cockpit/crash.py` | logs uncaught errors |
+| `worktree_cockpit/bots.py`, `runner.py` | bot tasks: their schedule, and running them |
 | `worktree_cockpit/sessions.py` | what a session runs: command lines, checkout, status |
-| `worktree_cockpit/widgets/` | to-do list, new-session form, dialogs, icons |
+| `worktree_cockpit/widgets/` | to-do list, bot tasks, new-session form, dialogs, icons |
 | `worktree_cockpit/git/` | the git pane |
 | `worktree_cockpit/terminal/` | the terminal widget |
 | `worktree_cockpit/cli/` | the scripts a Claude session runs |

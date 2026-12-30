@@ -14,11 +14,12 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, 
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter,
                                QStackedWidget, QTabBar, QTabWidget, QToolBar, QVBoxLayout, QWidget)
 
-from worktree_cockpit import crash
+from worktree_cockpit import bots, crash
 from worktree_cockpit.cli import new as cli_new
 from worktree_cockpit.cli import todo as cli_todo
 from worktree_cockpit.git.ops import main_checkout, unfinished, unneeded
 from worktree_cockpit.git.pane import DiffView, GitPanel
+from worktree_cockpit.runner import Runner
 from worktree_cockpit.sessions import (ASK_DIR, COMMIT_PROMPT, COMMIT_TOOLS, RESTORE_PROMPT, SAVE_PROMPT, age_label,
                       branch_of, checkout_for, checkout_of, claude_argv, current_name, handoff_path, has_transcript,
                       only_shell_running, session_color,
@@ -26,6 +27,7 @@ from worktree_cockpit.sessions import (ASK_DIR, COMMIT_PROMPT, COMMIT_TOOLS, RES
 from worktree_cockpit.terminal.terminal import DEFAULT_FONT, Terminal
 from worktree_cockpit.widgets import theme
 from worktree_cockpit.widgets.background import Background
+from worktree_cockpit.widgets.bots import BotPanel
 from worktree_cockpit.widgets.cards import Header, SessionDelegate
 from worktree_cockpit.widgets.dialogs import (MAX_FONT_SIZE, MIN_FONT_SIZE, CleanUpDialog, SettingsDialog,
                                               SuggestionDialog, UnfinishedDialog)
@@ -111,9 +113,20 @@ class Cockpit(QMainWindow):
         ask.setToolTip("A chat beside the sessions, in no worktree")
         self.list.addItem(ask)
         self.todos = TodoPanel()
+        self.repo_keys = {}  # session's worktree -> its repository, as the to-do list and the bots name it
+        self.held = set()  # repositories whose bot waits for the user
+        self.runner = Runner(self, self.busy_in)
+        self.bots = BotPanel(self.runner)
+        self.bots.open_run.connect(self.open_run)
+        self.bots.changed.connect(self.refresh)
+        self.runner.changed.connect(self.bots.load)
+        self.runner.changed.connect(self.refresh)
+        self.lower = QTabWidget()
+        self.lower.addTab(self.todos, "To do")
+        self.lower.addTab(self.bots, "Bots")
         column = QSplitter(Qt.Vertical)
         column.addWidget(left)
-        column.addWidget(self.todos)
+        column.addWidget(self.lower)
         column.setSizes([650, 350])
 
         self.header = Header("Pick a session, or start a new one")
@@ -251,6 +264,47 @@ class Cockpit(QMainWindow):
             self.lister.start("claude", ["agents", "--json"])
         self.take_request()
         self.todos.load()  # a Claude may have changed it
+        self.runner.tick()
+        self.bots.load()  # the times it shows move on
+
+    # ------------------------------------------------------------ bots
+
+    def repo_key(self, path):
+        if path not in self.repo_keys:
+            self.repo_keys[path] = cli_todo.repo_of(path)
+        return self.repo_keys[path]
+
+    def busy_in(self, path):
+        """Whether a Claude is at work in that folder, so that a bot had better wait."""
+        wanted = os.path.normcase(os.path.realpath(path))
+        return any(e.get("status") in ("busy", "waiting", "shell") and e.get("cwd")
+                   and os.path.normcase(os.path.realpath(e["cwd"])) == wanted for e in self.others)
+
+    def open_run(self, task):
+        """Resume a bot's conversation: in a tab of its folder's session, or as that session if there is none."""
+        cwd = task["cwd"]
+        if not os.path.isdir(cwd):
+            QMessageBox.warning(self, "Bot", f"The folder is gone:\n{cwd}")
+            return
+        path = self.session_at(cwd)
+        if not path:
+            path = os.path.realpath(cwd)
+            repo = os.path.basename(main_checkout(path) or path)
+            self.sessions[path] = {"id": task["session"], "name": f"{repo}:{branch_of(path)}"}
+            self.save()
+            self.filter.clear()
+            self.refresh()
+            self.select(path)
+            return
+        self.select(path)
+        tabs = self.tabs_of(path)
+        terminal = Terminal(cwd, ["claude", "--resume", task["session"]])
+        self.wire_keys(terminal)
+        terminal.pty.ended.connect(lambda: self.close_shell(tabs, terminal))
+        tabs.setCurrentIndex(tabs.addTab(terminal, f"Bot: {task['name']}"))
+        self.stack.setCurrentWidget(tabs)
+        terminal.setFocus()
+        self.update_tab_keys()
 
     # ------------------------------------------------------------ unfinished work
 
@@ -288,6 +342,7 @@ class Cockpit(QMainWindow):
         self.show_session(None)
         self.git.set_repo(path)
         self.todos.set_repo(cli_todo.repo_of(repo))
+        self.bots.set_repo(cli_todo.repo_of(repo))
         self.header.show_session(os.path.basename(repo), branch, "no session", session_color(path))
         if path != repo:  # the form takes a branch for a worktree; the repository folder is the one without
             self.form.branch.setCurrentText(branch)
@@ -338,6 +393,12 @@ class Cockpit(QMainWindow):
     def refresh(self):
         items = {self.list.item(i).data(Qt.UserRole): self.list.item(i) for i in range(self.list.count())}
         changed = False
+        tasks = bots.load()
+        held = {t["repo"] for t in tasks if t["state"] in bots.BLOCKING}
+        if held - self.held:
+            QApplication.alert(self)
+        self.held = held
+        self.lower.setTabText(1, "Bots ●" if self.bots.repo in held else "Bots")
         for path, session in [(ASK, None), *self.sessions.items()]:
             item = items.get(path)
             if not item:  # new ones go to the end: rows never move under the mouse
@@ -355,6 +416,8 @@ class Cockpit(QMainWindow):
             text, color = ("closed", theme.current.muted) if entry is None else status_label(entry)
             text += self.track(path, (entry or {}).get("status"))
             name, folder = (session["name"], os.path.basename(path)) if session else ("Ask", "side chat")
+            if session and held and self.repo_key(path) in held:
+                text += " · bot needs you"
             item.setText(f"{name}\n{folder} · {text}")
             item.setForeground(QColor(color))
         self.apply_filter()  # names and states change
@@ -440,7 +503,10 @@ class Cockpit(QMainWindow):
         if session or path == ASK:
             self.settings.setValue("last", path)
         self.git.setVisible(path != ASK)
-        self.todos.set_repo(cli_todo.repo_of(path) if session else "")
+        repo = self.repo_key(path) if session else ""
+        self.todos.set_repo(repo)
+        self.bots.set_repo(repo)
+        self.lower.setTabText(1, "Bots ●" if repo in self.held else "Bots")
         self.update_tab_keys()  # for no session, or one with tabs already
         self.update_command_buttons()
         if not session and path != ASK:
@@ -785,11 +851,13 @@ class Cockpit(QMainWindow):
     def closeEvent(self, event):
         names = {**{path: s["name"] for path, s in self.sessions.items()}, ASK: "Ask"}
         busy = [name for path, name in names.items() if self.working(path)]  # a background shell dies with Claude too
+        busy += [f"Bot: {t['name']}" for t in bots.load() if t["id"] in self.runner.running]
         if busy and QMessageBox.question(
                 self, "Quit", "Claude is not finished in:\n\n" + "\n".join(busy)
                 + "\n\nQuit and stop it?") != QMessageBox.Yes:
             event.ignore()
             return
+        self.runner.stop_all()
         for path in list(self.tabs):
             self.drop_tabs(path)  # stops Claude and the shells; the conversations are resumed next time
         super().closeEvent(event)
