@@ -54,6 +54,9 @@ new QWebChannel(qt.webChannelTransport, ch => {
     }
     return false;
   });
+  // xterm drops text an input method commits after a keydown it has seen, so a first character typed with Shift
+  // was lost; it has no use for Shift on its own, so it does not get to see it
+  addEventListener("keydown", e => { if (e.key === "Shift") e.stopPropagation(); }, true);
   // Ctrl + wheel sizes the font; taken first, or a program that takes the mouse, like Claude, would scroll
   addEventListener("wheel", e => {
     if (!e.ctrlKey) return;
