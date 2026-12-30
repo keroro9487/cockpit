@@ -210,6 +210,15 @@ def test_repo_without_commits_runs_in_its_own_folder(app, monkeypatch, tmp_path)
     assert window.sessions[repo]["name"] == "fresh:main" and not window.new_dialog.isVisible()
 
 
+def test_a_session_name_follows_the_checked_out_branch(tmp_path):
+    repo = str(tmp_path / "fresh")
+    subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+    subprocess.run(["git", "-C", repo, "symbolic-ref", "HEAD", "refs/heads/feat/x"], check=True)
+    assert sessions.current_name("fresh:main", repo) == "fresh:feat/x"
+    for own in ("fresh:fix the login", "other:main", "my session"):  # named by the user
+        assert sessions.current_name(own, repo) == own
+
+
 def test_an_existing_session_is_offered_instead_of_a_new_one(app, monkeypatch, tmp_path):
     repo = str(tmp_path / "fresh")
     subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)

@@ -19,8 +19,8 @@ from worktree_cockpit.cli import new as cli_new
 from worktree_cockpit.git.ops import main_checkout, unfinished, unneeded
 from worktree_cockpit.git.pane import DiffView, GitPanel
 from worktree_cockpit.sessions import (ASK_DIR, COMMIT_PROMPT, COMMIT_TOOLS, RESTORE_PROMPT, SAVE_PROMPT, age_label,
-                      branch_of, checkout_for, checkout_of, claude_argv, handoff_path, has_transcript, only_shell_running,
-                      session_color,
+                      branch_of, checkout_for, checkout_of, claude_argv, current_name, handoff_path, has_transcript,
+                      only_shell_running, session_color,
                       shell_argv, status_label, worktree_command)
 from worktree_cockpit.terminal.terminal import DEFAULT_FONT, Terminal
 from worktree_cockpit.widgets import theme
@@ -348,6 +348,8 @@ class Cockpit(QMainWindow):
                 latest = {"id": entry.get("sessionId", session["id"]), "name": entry.get("name") or session["name"]}
                 changed |= latest != session
                 session.update(latest)
+            if session and (name := current_name(session["name"], path)) != session["name"]:
+                session["name"], changed = name, True
             text, color = ("closed", theme.current.muted) if entry is None else status_label(entry)
             text += self.track(path, (entry or {}).get("status"))
             name, folder = (session["name"], os.path.basename(path)) if session else ("Ask", "side chat")

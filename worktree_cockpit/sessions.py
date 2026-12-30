@@ -9,7 +9,7 @@ import zlib
 from PySide6.QtCore import QStandardPaths
 
 from worktree_cockpit.cli import new as cli_new
-from worktree_cockpit.git.ops import git, worktrees
+from worktree_cockpit.git.ops import git, main_checkout, worktrees
 from worktree_cockpit.widgets import theme
 
 
@@ -124,6 +124,34 @@ def checkout_of(cwd):
 def branch_of(repo):
     """Checked-out branch, also in a repository without commits."""
     return git(repo, "symbolic-ref", "--short", "HEAD").strip() or "HEAD"
+
+
+def head_branch(path):
+    """Checked-out branch of the checkout at path, None if detached or unreadable. Without running git, as it
+    is asked for every session on every poll."""
+    try:
+        git_dir = os.path.join(path, ".git")
+        if os.path.isfile(git_dir):  # a worktree
+            with open(git_dir, encoding="utf-8") as f:
+                git_dir = os.path.join(path, f.read().removeprefix("gitdir:").strip())
+        with open(os.path.join(git_dir, "HEAD"), encoding="utf-8") as f:
+            head = f.read().strip()
+    except (OSError, ValueError):
+        return None
+    return head.removeprefix("ref: refs/heads/") if head.startswith("ref: refs/heads/") else None
+
+
+def current_name(name, path):
+    """A session's name with the branch that is checked out now, if it is still the "repository:branch" that the
+    app gave it. A name of the user's own stays."""
+    branch = head_branch(path)
+    if not branch or ":" not in name:
+        return name
+    repo, _, old = name.partition(":")
+    if old == branch or " " in old:
+        return name
+    main = main_checkout(path)
+    return f"{repo}:{branch}" if main and repo == os.path.basename(main) else name
 
 
 def checkout_for(repo, branch):
