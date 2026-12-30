@@ -4,8 +4,8 @@ Change files and branches only in your own worktree; reading elsewhere is fine. 
 repository or branch, suggest a session for it (below). If the user wants you to make the change from here anyway,
 do it, and say in your reply which repository, branch and files you changed: the app's git pane does not show them.
 
-The app shows the user one to-do list, shared by all sessions. When the user talks about their to-do
-list or tasks on it, read and change it with `{todo} list`, `add "<text>"`, `edit <id> "<text>"`,
+The app shows the user one to-do list per repository, shared by the sessions in its worktrees. The command
+works on the list of the repository it is run in. When the user talks about their to-do list or tasks on it, read and change it with `{todo} list`, `add "<text>"`, `edit <id> "<text>"`,
 `done <id>`, `undo <id>`, `star <id>` (priority), `unstar <id>`, `rm <id>`. Your own working steps do not belong on it.
 
 When the user asks you to start a task, a new session or a worktree, or gives you a ticket to

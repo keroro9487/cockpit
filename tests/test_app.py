@@ -461,7 +461,8 @@ def test_side_chat_starts_on_click_and_is_resumed(app, monkeypatch, tmp_path):
     assert main_window.Cockpit().ask_id == window.ask_id
 
 
-def test_todo_list_is_shared_by_app_and_claude(app, capsys):
+def test_todo_list_is_shared_by_app_and_claude(app, capsys, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)  # in no repository, as the panel is
     panel = main_window.TodoPanel()
     panel.entry.setText("  write   tests ")
     panel.add()
@@ -499,9 +500,29 @@ def test_todo_list_is_shared_by_app_and_claude(app, capsys):
         cli_todo.main(["rm", "1"])
 
 
+def test_todo_list_per_repository(app, capsys, monkeypatch, tmp_path):
+    main, worktree = str(tmp_path / "main"), str(tmp_path / "worktree")
+    subprocess.run(["git", "init", "-q", main], check=True)
+    subprocess.run(["git", "-C", main, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty",
+                    "-m", "a"], check=True)
+    subprocess.run(["git", "-C", main, "worktree", "add", "-q", "-b", "side", worktree], check=True)
+    cli_todo.add("elsewhere", "")
+    monkeypatch.chdir(worktree)
+    cli_todo.main(["add", "here"])
+    assert capsys.readouterr().out == "  2 [ ] here\n"
+    with pytest.raises(SystemExit):
+        cli_todo.main(["rm", "1"])  # another list's task
+
+    panel = main_window.TodoPanel()
+    panel.list.setCurrentRow(0)
+    panel.set_repo(cli_todo.repo_of(main))
+    assert [panel.list.item(i).text() for i in range(panel.list.count())] == ["here"]
+    assert panel.list.currentItem() is None and panel.title.text() == "To do · main"
+
+
 def test_todo_drag_and_star_click(app):
     for text in ("a", "b", "c"):
-        cli_todo.add(text)
+        cli_todo.add(text, "")
     panel = main_window.TodoPanel()
     texts = lambda: [panel.list.item(i).text() for i in range(panel.list.count())]
     panel.list.drop_at(panel.list.item(2), 0)

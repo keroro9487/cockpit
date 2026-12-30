@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The to-do list shown in Worktree Cockpit. The app and the Claude sessions both change it through here."""
+"""The to-do lists shown in Worktree Cockpit, one per repository. The app and the Claude sessions both change them
+through here."""
 import argparse
 import contextlib
 import json
@@ -11,6 +12,7 @@ if not __package__:  # run by path, as a Claude does: import from the folder of 
     sys.path[0] = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from worktree_cockpit.cli import new as cli_new
+from worktree_cockpit.git.ops import main_checkout
 
 if sys.platform == "win32":
     import msvcrt
@@ -45,13 +47,25 @@ def locked(path):
             msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
 
 
+def repo_of(path):
+    """Which list belongs to path: its repository's main checkout, shared by the worktrees; "" outside any."""
+    main = main_checkout(path)
+    return os.path.normcase(os.path.realpath(main)) if main else ""
+
+
 def load():
-    """[{"id", "text", "done", "star"}], in the user's order. "star" marks priority; it may be missing."""
+    """[{"id", "text", "done", "star", "repo"}], all repositories', in the user's order. "star" marks priority;
+    it and "repo" may be missing."""
     try:
         with retrying(lambda: open(os.path.join(cli_new.STATE, "todos.json"))) as f:
             return json.load(f)
     except FileNotFoundError:
         return []
+
+
+def tasks(repo):
+    """The list of one repository, as repo_of() names it."""
+    return [t for t in load() if t.get("repo", "") == repo]
 
 
 @contextlib.contextmanager
@@ -67,11 +81,12 @@ def changing():
         retrying(lambda: os.replace(path + ".tmp", path))
 
 
-def add(text):
+def add(text, repo):
     text = " ".join(text.split())
     if text:
         with changing() as todos:
-            todos.append({"id": max((t["id"] for t in todos), default=0) + 1, "text": text, "done": False})
+            todos.append({"id": max((t["id"] for t in todos), default=0) + 1, "text": text, "done": False,
+                          "repo": repo})
 
 
 def update(number, **fields):
@@ -108,10 +123,11 @@ def main(argv=None):
     edit.add_argument("id", type=int)
     edit.add_argument("text")
     args = parser.parse_args(argv)
+    repo = repo_of(os.getcwd())
     if args.command == "add":
-        add(args.text)
+        add(args.text, repo)
     elif args.command != "list":
-        if not any(t["id"] == args.id for t in load()):
+        if not any(t["id"] == args.id for t in tasks(repo)):
             sys.exit(f"no task {args.id} (see list)")
         if args.command == "rm":
             remove(args.id)
@@ -121,7 +137,7 @@ def main(argv=None):
             update(args.id, star=args.command == "star")
         else:
             update(args.id, done=args.command == "done")
-    for todo in load():
+    for todo in tasks(repo):
         print(f"{todo['id']:>3} [{'x' if todo['done'] else ' '}] {'★ ' if todo.get('star') else ''}{todo['text']}")
 
 

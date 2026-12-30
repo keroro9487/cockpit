@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, 
 
 from worktree_cockpit import crash
 from worktree_cockpit.cli import new as cli_new
+from worktree_cockpit.cli import todo as cli_todo
 from worktree_cockpit.git.ops import main_checkout, unfinished, unneeded
 from worktree_cockpit.git.pane import DiffView, GitPanel
 from worktree_cockpit.sessions import (ASK_DIR, COMMIT_PROMPT, COMMIT_TOOLS, RESTORE_PROMPT, SAVE_PROMPT, age_label,
@@ -286,6 +287,7 @@ class Cockpit(QMainWindow):
         self.list.blockSignals(False)
         self.show_session(None)
         self.git.set_repo(path)
+        self.todos.set_repo(cli_todo.repo_of(repo))
         self.header.show_session(os.path.basename(repo), branch, "no session", session_color(path))
         if path != repo:  # the form takes a branch for a worktree; the repository folder is the one without
             self.form.branch.setCurrentText(branch)
@@ -438,6 +440,7 @@ class Cockpit(QMainWindow):
         if session or path == ASK:
             self.settings.setValue("last", path)
         self.git.setVisible(path != ASK)
+        self.todos.set_repo(cli_todo.repo_of(path) if session else "")
         self.update_tab_keys()  # for no session, or one with tabs already
         self.update_command_buttons()
         if not session and path != ASK:

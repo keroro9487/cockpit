@@ -1,4 +1,6 @@
 """The to-do list of the left column."""
+import os
+
 from PySide6.QtCore import QEvent, QSize, Qt
 from PySide6.QtGui import QColor, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QStyle,
@@ -87,10 +89,12 @@ class TodoList(QListWidget):
 
 
 class TodoPanel(QWidget):
-    """The shared to-do list: tick to finish, double-click to change, drag to reorder, click the star (or S), Del to delete."""
+    """The to-do list of one repository: tick to finish, double-click to change, drag to reorder, click the star (or S), Del to delete."""
 
     def __init__(self):
         super().__init__()
+        self.repo = ""  # whose list is shown, as cli_todo.repo_of() names it
+        self.title = QLabel()
         self.entry = QLineEdit(placeholderText="Add a task")
         self.entry.returnPressed.connect(self.add)
         self.list = TodoList()
@@ -104,7 +108,7 @@ class TodoPanel(QWidget):
                   activated=lambda: self.toggle_star(self.list.currentItem()))
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(QLabel("To do"))
+        lay.addWidget(self.title)
         lay.addWidget(self.entry)
         lay.addWidget(self.list)
         self.load()
@@ -115,11 +119,19 @@ class TodoPanel(QWidget):
         self.list.itemDelegate().draw_icons()
         self.load()
 
+    def set_repo(self, repo):
+        """Show the list of another repository."""
+        if repo != self.repo:
+            self.repo = repo
+            self.list.setCurrentRow(-1)  # rows are reused: the keys must not act on another task
+        self.load()
+
     def load(self):
         """Show the file's tasks. Rows are reused, so this is safe inside the list's own signals."""
         if self.list.state() == QAbstractItemView.EditingState:  # would throw away what is being typed
             return
-        todos = cli_todo.load()
+        self.title.setText(f"To do · {os.path.basename(self.repo) or 'no repository'}")
+        todos = cli_todo.tasks(self.repo)
         current = self.list.currentItem() and self.list.currentItem().data(Qt.UserRole)
         done = [t for t in todos if t["done"]]
         rows = [t for t in todos if not t["done"]] + ([None] + done if done else [])  # None: the separator
@@ -153,10 +165,10 @@ class TodoPanel(QWidget):
         self.list.blockSignals(False)
 
     def add(self):
-        cli_todo.add(self.entry.text())
+        cli_todo.add(self.entry.text(), self.repo)
         self.entry.clear()
         self.load()
-        last = sum(not t["done"] for t in cli_todo.load()) - 1  # the new task ends the open ones
+        last = sum(not t["done"] for t in cli_todo.tasks(self.repo)) - 1  # the new task ends the open ones
         if last >= 0:
             self.list.scrollToItem(self.list.item(last))
 
@@ -188,5 +200,6 @@ class TodoPanel(QWidget):
                 lambda: (cli_todo.update(number, star=star), self.load()))
             menu.addAction("Delete").triggered.connect(lambda: (cli_todo.remove(number), self.load()))
         menu.addAction("Delete all done").triggered.connect(
-            lambda: (cli_todo.remove(*[t["id"] for t in cli_todo.load() if t["done"]]), self.load()))
+            lambda: (cli_todo.remove(*[t["id"] for t in cli_todo.tasks(self.repo) if t["done"]]),
+                     self.load()))
         menu.exec(self.list.viewport().mapToGlobal(pos))

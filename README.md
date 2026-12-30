@@ -1,7 +1,7 @@
 # Worktree Cockpit
 
 One desktop window that runs several Claude Code sessions side by side, each in its own git worktree.
-Left: sessions and a shared to-do list. Center: the selected session's Claude, plus shell tabs.
+Left: sessions and the repository's to-do list. Center: the selected session's Claude, plus shell tabs.
 Right: a git pane for its worktree, and a side chat.
 
 ## Requirements
