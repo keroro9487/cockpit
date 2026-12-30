@@ -17,6 +17,7 @@ from worktree_cockpit.cli import new as cli_new
 from worktree_cockpit.cli import todo as cli_todo
 from worktree_cockpit.git import pane as git_pane
 from worktree_cockpit.runner import Runner
+from worktree_cockpit.terminal.console import Console
 from worktree_cockpit.widgets import todo as todo_panel
 
 
@@ -903,3 +904,146 @@ def test_bot_that_needs_you_is_marked_and_its_conversation_opens(app, monkeypatc
 
     window.bots.resume()
     assert "bot needs you" not in window.list.item(1).text() and window.lower.tabText(1) == "Bots"
+
+
+@pytest.fixture
+def runnable(app, monkeypatch, tmp_path):
+    """A window on a repository with a worktree, a session in each; and the commands its terminals were given."""
+    started, disposed = [], []
+
+    class Fake(main_window.QWidget):
+        def __init__(self, cwd, argv):
+            super().__init__()
+            signal = SimpleNamespace(connect=lambda slot: None)
+            self.pty = SimpleNamespace(alt_key=signal, zoomed=signal, ended=signal, exited=False, pid=0)
+            if argv[0] != "claude":
+                started.append((cwd, argv[-1]))
+
+        def dispose(self, tree=False):
+            if tree:
+                disposed.append(self)
+
+    monkeypatch.setattr(main_window, "Terminal", Fake)
+    Fake.font_choice = main_window.DEFAULT_FONT, 16
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    main, tree = (os.path.realpath(tmp_path / name) for name in ("repo", "tree"))
+    subprocess.run(["git", "init", "-q", "-b", "main", main], check=True)
+    subprocess.run(["git", "-C", main, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty",
+                    "-m", "x"], check=True)
+    subprocess.run(["git", "-C", main, "worktree", "add", "-q", "-b", "b", tree], check=True)
+    window = main_window.Cockpit()
+    window.sessions = {main: {"id": "1", "name": "repo:main"}, tree: {"id": "2", "name": "repo:b"}}
+    window.refresh()
+    return SimpleNamespace(window=window, main=main, tree=tree, started=started, disposed=disposed)
+
+
+def answer(monkeypatch, *commands):
+    """Type these into the start command dialog, one each time; None cancels. Returns what it showed."""
+    left, shown = list(commands), []
+
+    def get_text(parent, title, label, echo, text):
+        shown.append(text)
+        command = left.pop(0)
+        return command or "", command is not None
+
+    monkeypatch.setattr(main_window.QInputDialog, "getText", get_text)
+    return shown
+
+
+def test_start_command_is_asked_for_once_per_repository_and_can_be_changed(runnable, monkeypatch):
+    window = runnable.window
+    assert not window.run_button.isEnabled()
+    shown = answer(monkeypatch, None, r".\start.cmd -Restart", "other")
+    window.select(runnable.main)
+    window.run_button.click()  # cancelled
+    assert not runnable.started and not window.runs
+    window.run_button.click()
+    window.select(runnable.tree)
+    window.run_button.click()  # another worktree of the same repository
+    assert runnable.started == [(path, r".\start.cmd -Restart") for path in (runnable.main, runnable.tree)]
+    window.run_edit_button.click()
+    assert shown == ["", "", r".\start.cmd -Restart"] and len(runnable.started) == 2  # changing it runs nothing
+    window.settings.sync()
+    assert main_window.Cockpit().run_command(runnable.main) == "other"
+
+
+def test_run_again_restarts_in_the_same_tab(runnable, monkeypatch):
+    window = runnable.window
+    answer(monkeypatch, "serve")
+    window.select(runnable.main)
+    tabs = window.tabs[runnable.main]
+    window.run_button.click()
+    window.new_shell()
+    for ended in (False, True):
+        old = window.runs[runnable.main]
+        old.pty.exited = ended
+        assert [tabs.tabText(i) for i in range(tabs.count())] == ["Claude", "Run", "Terminal"]  # also once it ended
+        window.run_button.click()
+        assert runnable.disposed[-1] is old and tabs.currentWidget() is window.runs[runnable.main] is not old
+        assert [tabs.tabText(i) for i in range(tabs.count())] == ["Claude", "Run", "Terminal"]
+
+
+def test_stopping_a_running_command_is_asked_first(runnable, monkeypatch):
+    window = runnable.window
+    answer(monkeypatch, "serve")
+    window.select(runnable.main)
+    window.run_button.click()
+    window.select(runnable.tree)  # it counts in a session that is not on screen too
+    asked, reply = [], [main_window.QMessageBox.No]
+    monkeypatch.setattr(main_window.QMessageBox, "question", lambda *a: asked.append(a[2]) or reply[0])
+    tabs = window.tabs[runnable.main]
+
+    assert not window.close() and "repo:main: serve" in asked[0] and "stop-loss" in asked[0]
+    tabs.tabCloseRequested.emit(1)
+    assert len(asked) == 2 and tabs.count() == 2 and not runnable.disposed
+
+    window.runs[runnable.main].pty.exited = True  # nothing to lose any more
+    tabs.tabCloseRequested.emit(1)
+    assert len(asked) == 2 and tabs.count() == 1 and not window.runs
+
+    window.select(runnable.main)
+    window.run_button.click()
+    reply[0] = main_window.QMessageBox.Yes
+    assert window.close() and len(asked) == 3 and len(runnable.disposed) == 2
+
+
+def test_clean_up_leaves_out_a_session_with_a_running_command(runnable, monkeypatch):
+    window = runnable.window
+    answer(monkeypatch, "serve")
+    window.select(runnable.main)
+    window.run_button.click()
+    monkeypatch.setattr(main_window, "unneeded", lambda path: ("merged", True))
+    monkeypatch.setattr(window.cleaner, "run", lambda work, then: then(work()))
+    offered = []
+
+    class Dialog:
+        def __init__(self, parent, rows):
+            offered.extend(row[0] for row in rows)
+
+        def exec(self):
+            return main_window.QDialog.Rejected
+
+    monkeypatch.setattr(main_window, "CleanUpDialog", Dialog)
+    window.clean_up()
+    assert offered == [runnable.tree]
+
+
+def test_stopping_the_tree_ends_what_the_command_started(tmp_path):
+    """The child ignores the terminal: it writes to a file for as long as it lives."""
+    beat = tmp_path / "beat"
+    child = tmp_path / "child.py"
+    child.write_text("import sys, time\nfor _ in range(600):\n    open(sys.argv[1], 'a').write('x')\n    time.sleep(0.05)\n")
+    parent = tmp_path / "parent.py"
+    parent.write_text("import subprocess, sys, time\n"
+                      "flags = {'creationflags': subprocess.CREATE_NO_WINDOW} if sys.platform == 'win32' else {}\n"
+                      "subprocess.Popen([sys.executable, *sys.argv[1:]], **flags)\ntime.sleep(30)\n")
+    console = Console(str(tmp_path), [sys.executable, str(parent), str(child), str(beat)], dict(os.environ), 24, 80)
+    deadline = time.monotonic() + 20
+    while not beat.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert beat.exists()
+    console.stop(tree=True)
+    time.sleep(0.3)
+    size = beat.stat().st_size
+    time.sleep(0.5)
+    assert beat.stat().st_size == size

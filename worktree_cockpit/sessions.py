@@ -81,6 +81,13 @@ def shell_argv():
     return [os.environ.get("SHELL", "/bin/bash")]
 
 
+def run_argv(command):
+    """Runs a repository's start command, a line for the shell of a Terminal tab."""
+    if sys.platform == "win32":
+        return [*shell_argv(), "-NoLogo", "-Command", command]
+    return [*shell_argv(), "-c", command]
+
+
 def worktree_command(folder, repo, branch):
     """(argv, path) that creates a worktree for branch under folder."""
     path = os.path.join(folder, os.path.basename(repo), branch)

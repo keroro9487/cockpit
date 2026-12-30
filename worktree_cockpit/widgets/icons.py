@@ -46,6 +46,11 @@ def terminal_icon():
                      [(16, 22), (27, 32), (16, 42)], [(33, 43), (47, 43)])
 
 
+def run_icon():
+    """A play triangle."""
+    return line_icon([(18, 10), (52, 32), (18, 54), (18, 10)])
+
+
 def compact_icon():
     """Two arrows pressing on a line."""
     return line_icon([(12, 32), (52, 32)],

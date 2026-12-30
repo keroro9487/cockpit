@@ -92,12 +92,16 @@ class Pty(QObject):
     def clipboard(self):
         return QGuiApplication.clipboard().text()
 
-    def stop(self):
-        """Stop the command."""
+    def show(self, text):
+        """Write a line of the app's own into the terminal."""
+        self.received.emit(base64.b64encode(f"\r\n{text}\r\n".encode()).decode())
+
+    def stop(self, tree=False):
+        """Stop the command; tree: and everything it started."""
         if not self.pid:
             return
         self.notifier.setEnabled(False)
-        self.console.stop()
+        self.console.stop(tree)
         self.pid, self.exited = None, True
 
 
@@ -122,6 +126,6 @@ class Terminal(QWebEngineView):
     def apply_font(self):
         self.page().runJavaScript(f"setFont(...{json.dumps(self.font_choice)})")
 
-    def dispose(self):
-        self.pty.stop()
+    def dispose(self, tree=False):
+        self.pty.stop(tree)
         self.deleteLater()
