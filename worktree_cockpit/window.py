@@ -12,7 +12,7 @@ from PySide6.QtGui import QAction, QColor, QFontInfo, QKeySequence, QShortcut
 from PySide6.QtQuickWidgets import QQuickWidget
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter,
-                               QStackedWidget, QTabBar, QTabWidget, QToolBar, QVBoxLayout, QWidget)
+                               QStackedWidget, QTabBar, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
 from worktree_cockpit import bots, crash
 from worktree_cockpit.cli import new as cli_new
@@ -32,7 +32,7 @@ from worktree_cockpit.widgets.cards import Header, SessionDelegate
 from worktree_cockpit.widgets.dialogs import (MAX_FONT_SIZE, MIN_FONT_SIZE, CleanUpDialog, SettingsDialog,
                                               SuggestionDialog, UnfinishedDialog)
 from worktree_cockpit.widgets.icons import (clean_up_icon, clear_icon, commit_icon, compact_icon, plus_icon,
-                                            restore_icon, run_icon, save_icon, terminal_icon, unfinished_icon)
+                                            restart_icon, restore_icon, run_icon, save_icon, terminal_icon, unfinished_icon)
 from worktree_cockpit.widgets.session_form import SessionForm
 from worktree_cockpit.widgets.todo import TodoPanel
 
@@ -140,9 +140,13 @@ class Cockpit(QMainWindow):
         lay.setContentsMargins(0, 0, 0, 0)
         self.shell_button = QPushButton(terminal_icon(), "Terminal", clicked=self.new_shell, enabled=False,
                                         toolTip="Open a shell in this session's worktree")
-        self.run_button = QPushButton(run_icon(), "Run", clicked=self.run_app, enabled=False)
-        self.run_edit_button = QPushButton("…", clicked=self.ask_run_command, enabled=False,
-                                           toolTip="Change this repository's start command")
+        self.run_button = QToolButton(clicked=self.run_app, enabled=False, popupMode=QToolButton.MenuButtonPopup,
+                                      toolButtonStyle=Qt.ToolButtonTextBesideIcon)
+        menu = QMenu(self.run_button)
+        self.run_stop_action = menu.addAction("Stop", self.stop_run)
+        self.run_edit_action = menu.addAction("Edit start command…", self.ask_run_command)
+        self.run_button.setMenu(menu)
+        self.update_run_button()
         self.command_buttons = [
             QPushButton(icon, "", enabled=False, toolTip=tip,
                         clicked=lambda _=False, command=command: self.send_command(command))
@@ -159,7 +163,7 @@ class Cockpit(QMainWindow):
         row.addWidget(self.header, 1)
         for button in (self.save_button, self.restore_button, *self.command_buttons):
             row.addWidget(button)
-        for button in (self.shell_button, self.run_button, self.run_edit_button):
+        for button in (self.shell_button, self.run_button):
             row.addWidget(button)
         lay.addLayout(row)
         lay.addWidget(self.stack, 1)
@@ -231,7 +235,7 @@ class Cockpit(QMainWindow):
         """Switch the running app: what paints itself follows by itself, what holds a color or an icon is redone."""
         theme.apply(QApplication.instance(), name)
         self.shell_button.setIcon(terminal_icon())
-        self.run_button.setIcon(run_icon())
+        self.update_run_button()
         for button, icon in zip(self.command_buttons, (compact_icon, clear_icon)):
             button.setIcon(icon())
         self.save_button.setIcon(save_icon())
@@ -509,7 +513,7 @@ class Cockpit(QMainWindow):
         The side chat has no git pane."""
         self.current = path
         session = self.sessions.get(path)
-        for button in (self.shell_button, self.run_button, self.run_edit_button):
+        for button in (self.shell_button, self.run_button):
             button.setEnabled(bool(session) and os.path.isdir(path))
         self.update_run_button()
         if session or path == ASK:
@@ -676,6 +680,7 @@ class Cockpit(QMainWindow):
         if path:
             del self.runs[path]
             shell.dispose(tree=True)
+            self.update_run_button()
         else:
             shell.dispose()
         self.update_tab_keys()
@@ -690,9 +695,14 @@ class Cockpit(QMainWindow):
         return path in self.runs and not self.runs[path].pty.exited
 
     def update_run_button(self):
+        """Have the button say what a click does in the current session."""
         command = self.run_command(self.current) if self.current in self.sessions else ""
-        self.run_button.setToolTip(f"Run in this session's worktree, or restart: {command}" if command else
-                                   "Run this repository's start command in the session's worktree")
+        active = self.run_active(self.current)
+        self.run_button.setText("Restart" if active else "Run")
+        self.run_button.setIcon(restart_icon() if active else run_icon())
+        self.run_button.setToolTip(f"{'Stop and start again' if active else 'Run'} in this session's worktree: {command}"
+                                   if command else "Run this repository's start command in the session's worktree")
+        self.run_stop_action.setEnabled(active)
 
     def ask_run_command(self):
         """Have the user type the repository's start command; "" if there is none afterwards or they cancelled."""
@@ -721,11 +731,23 @@ class Cockpit(QMainWindow):
             self.close_shell(tabs, old)  # stopped before the new one starts: both would want the same port
         terminal = self.runs[path] = Terminal(path, run_argv(command))
         self.wire_keys(terminal)
-        terminal.pty.ended.connect(lambda: terminal.pty.show("[The command has ended. Run starts it again.]"))
+        terminal.pty.ended.connect(lambda: self.on_run_ended(terminal, "The command has ended"))
         tabs.setCurrentIndex(tabs.insertTab(index, terminal, "Run"))
         self.stack.setCurrentWidget(tabs)
         terminal.setFocus()
         self.update_tab_keys()
+        self.update_run_button()
+
+    def on_run_ended(self, terminal, why):
+        terminal.pty.show(f"[{why}. Run starts it again.]")
+        self.update_run_button()
+
+    def stop_run(self):
+        """Stop the current worktree's Run command; its tab stays, with the output."""
+        path = self.current
+        if self.may_stop_run(path) and self.run_active(path):  # it may have ended while the user was asked
+            self.runs[path].pty.stop(tree=True)
+            self.on_run_ended(self.runs[path], "Stopped")
 
     def run_warning(self, paths):
         """What stopping the Run tabs of these worktrees means."""

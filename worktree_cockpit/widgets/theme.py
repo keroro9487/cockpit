@@ -71,6 +71,14 @@ QPushButton {{ background: {t.raised}; border: 1px solid {t.border}; border-radi
 QPushButton:hover {{ border-color: {t.accent}; }}
 QPushButton:pressed {{ background: {t.border}; }}
 QPushButton:disabled {{ background: transparent; color: {t.muted}; }}
+QToolButton[popupMode="1"] {{ background: {t.raised}; border: 1px solid {t.border}; border-radius: 6px;
+                              padding: 4px 30px 3px 10px; }}
+QToolButton[popupMode="1"]:hover {{ border-color: {t.accent}; }}
+QToolButton[popupMode="1"]:pressed {{ background: {t.border}; }}
+QToolButton[popupMode="1"]:disabled {{ background: transparent; color: {t.muted}; }}
+QToolButton::menu-button {{ width: 20px; border: none; border-left: 1px solid {t.border};
+                           border-top-right-radius: 5px; border-bottom-right-radius: 5px; }}
+QToolButton::menu-button:hover {{ background: {t.border}; }}
 QLineEdit {{ background: {t.surface}; border: 1px solid {t.border}; border-radius: 6px; padding: 4px 6px; }}
 QLineEdit:focus {{ border-color: {t.accent}; }}
 QAbstractItemView QLineEdit {{ border-radius: 0; padding: 0; }}

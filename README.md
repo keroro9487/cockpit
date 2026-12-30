@@ -55,9 +55,10 @@ cd cockpit
   conversation. A bot waits while a Claude is working in the folder, but does not stop you from using it meanwhile.
 - **Terminal** opens a shell (PowerShell on Windows) in the session's worktree.
 - **Run** starts the repository's app, in a tab named Run in the session's worktree. It asks for the start command the
-  first time and keeps one per repository, such as `.\start.cmd -Restart`; **…** beside it changes the command, for the
-  next run. The command is a line for the shell (PowerShell on Windows). Pressing **Run** again restarts it in the same
-  tab. When the command ends, the tab stays open with its output.
+  first time and keeps one per repository, such as `.\start.cmd -Restart`; **Edit start command…** in the
+  button's menu changes it, for the next run. The command is a line for the shell (PowerShell on Windows). While it
+  runs, the button reads **Restart** and starts it anew in the same tab; **Stop** in the menu only stops it. When the
+  command ends, the tab stays open with its output.
   Closing the app, the tab or the session stops the command and everything it started. If it is a trading app, its
   stop-loss orders then no longer trigger, so Cockpit asks first while the command is running.
 - Closing the app stops Claude. Picking the session again resumes the conversation, and the app opens on the session

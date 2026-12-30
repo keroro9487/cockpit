@@ -915,9 +915,14 @@ def runnable(app, monkeypatch, tmp_path):
         def __init__(self, cwd, argv):
             super().__init__()
             signal = SimpleNamespace(connect=lambda slot: None)
-            self.pty = SimpleNamespace(alt_key=signal, zoomed=signal, ended=signal, exited=False, pid=0)
+            self.pty = SimpleNamespace(alt_key=signal, zoomed=signal, ended=signal, exited=False, pid=0,
+                                       show=lambda text: None, stop=self.stop)
             if argv[0] != "claude":
                 started.append((cwd, argv[-1]))
+
+        def stop(self, tree=False):
+            assert tree  # what the command started has to stop too
+            self.pty.exited = True
 
         def dispose(self, tree=False):
             if tree:
@@ -961,7 +966,7 @@ def test_start_command_is_asked_for_once_per_repository_and_can_be_changed(runna
     window.select(runnable.tree)
     window.run_button.click()  # another worktree of the same repository
     assert runnable.started == [(path, r".\start.cmd -Restart") for path in (runnable.main, runnable.tree)]
-    window.run_edit_button.click()
+    window.run_edit_action.trigger()
     assert shown == ["", "", r".\start.cmd -Restart"] and len(runnable.started) == 2  # changing it runs nothing
     window.settings.sync()
     assert main_window.Cockpit().run_command(runnable.main) == "other"
@@ -1005,6 +1010,32 @@ def test_stopping_a_running_command_is_asked_first(runnable, monkeypatch):
     window.run_button.click()
     reply[0] = main_window.QMessageBox.Yes
     assert window.close() and len(asked) == 3 and len(runnable.disposed) == 2
+
+
+def test_run_button_says_what_a_click_does(runnable, monkeypatch):
+    window = runnable.window
+    button, stop = window.run_button, window.run_stop_action
+    answer(monkeypatch, "serve")
+    reply = [main_window.QMessageBox.No]
+    monkeypatch.setattr(main_window.QMessageBox, "question", lambda *a: reply[0])
+    window.select(runnable.main)
+    assert (button.text(), stop.isEnabled()) == ("Run", False)
+    button.click()
+    assert (button.text(), stop.isEnabled()) == ("Restart", True)
+    window.select(runnable.tree)  # nothing runs there
+    assert (button.text(), stop.isEnabled()) == ("Run", False)
+    window.select(runnable.main)
+    stop.trigger()  # not confirmed
+    assert button.text() == "Restart" and window.run_active(runnable.main)
+
+    reply[0] = main_window.QMessageBox.Yes
+    stop.trigger()
+    assert (button.text(), stop.isEnabled()) == ("Run", False)
+    assert window.tabs[runnable.main].count() == 2 and not runnable.disposed  # the output stays
+    button.click()
+    assert button.text() == "Restart"
+    window.tabs[runnable.main].tabCloseRequested.emit(1)
+    assert button.text() == "Run"
 
 
 def test_clean_up_leaves_out_a_session_with_a_running_command(runnable, monkeypatch):

@@ -51,6 +51,12 @@ def run_icon():
     return line_icon([(18, 10), (52, 32), (18, 54), (18, 10)])
 
 
+def restart_icon():
+    """An arrow around a circle."""
+    arc = [(32 + 21 * math.cos(math.radians(a)), 34 + 21 * math.sin(math.radians(a))) for a in range(-30, 271, 15)]
+    return line_icon(arc, [(53, 8), (51, 24), (35, 22)])
+
+
 def compact_icon():
     """Two arrows pressing on a line."""
     return line_icon([(12, 32), (52, 32)],
