@@ -24,6 +24,7 @@ COMMIT_PROMPT = ("Commit the current work: stage only the files that belong to i
 COMMIT_MODELS = ["haiku", "sonnet", "opus"]  # besides the chat itself
 COMMIT_TOOLS = ",".join(f"Bash(git {c}:*)" for c in ("status", "diff", "log", "add", "commit"))  # nobody to ask
 # typed into the terminal, so one line each
+BARE_REPLIES = {"y", "yes", "ok", "okay", "go", "continue", "好", "好的", "可以", "繼續", "是", "對"}
 SAVE_PROMPT = ("Save a handoff note for a later conversation to {path} (replace any old one). Include: date, branch and "
                "HEAD commit; the goal; what is done; what remains, in order; decisions and their reasons; what failed "
                "or to watch out for. Write it for a reader who has seen none of this chat.")
@@ -90,6 +91,38 @@ def worktree_command(folder, repo, branch):
 
 def has_transcript(session_id):
     return bool(glob.glob(os.path.expanduser(f"~/.claude/projects/*/{session_id}.jsonl")))
+
+
+_prompts = {}  # session id -> (transcript, size when read, prompt)
+
+
+def last_prompt(session_id):
+    """The last thing the user asked in that conversation, on one line, "" if nothing yet. A bare reply such as
+    "yes" says nothing about the work, so it is passed over. Only the end of the transcript is read, and only
+    after it has grown, as it is asked for every session on every poll."""
+    path, size, prompt = _prompts.get(session_id, ("", -1, ""))
+    if not path:
+        path = next(iter(glob.glob(os.path.expanduser(f"~/.claude/projects/*/{session_id}.jsonl"))), "")
+    try:
+        now = os.path.getsize(path)
+        if now == size:
+            return prompt
+        with open(path, "rb") as f:
+            f.seek(max(0, now - 262144))
+            lines = f.read().splitlines()
+    except OSError:
+        return prompt
+    for line in reversed(lines):
+        if line.startswith(b'{"type":"last-prompt"'):
+            try:
+                found = " ".join(json.loads(line).get("lastPrompt", "").split())
+            except ValueError:  # still being written
+                continue
+            if found and found.lower().strip(" .!") not in BARE_REPLIES:
+                prompt = found
+                break
+    _prompts[session_id] = path, now, prompt
+    return prompt
 
 
 def handoff_path(worktree):

@@ -8,7 +8,7 @@ from worktree_cockpit.widgets import theme
 
 
 class SessionDelegate(QStyledItemDelegate):
-    """Draws an item whose text is "name\\nfolder · state", whose foreground is the state's color and whose
+    """Draws an item whose text is "name\\nlast prompt or folder · state", whose foreground is the state's color and whose
     Qt.UserRole is the worktree."""
 
     def sizeHint(self, option, index):
@@ -16,7 +16,7 @@ class SessionDelegate(QStyledItemDelegate):
 
     def paint(self, painter, option, index):
         name, _, detail = index.data(Qt.DisplayRole).partition("\n")
-        folder, _, state = detail.partition(" · ")
+        doing, _, state = detail.partition(" · ")
         color = index.data(Qt.ForegroundRole).color()
         selected = option.state & QStyle.State_Selected
         card = QRectF(option.rect).adjusted(4, 3, -4, -3)
@@ -55,7 +55,7 @@ class SessionDelegate(QStyledItemDelegate):
         painter.drawText(bottom, Qt.AlignVCenter | Qt.AlignRight, state)
         painter.setPen(QColor(theme.current.muted))
         room = bottom.width() - metrics.horizontalAdvance(state) - 8
-        painter.drawText(bottom, Qt.AlignVCenter, metrics.elidedText(folder, Qt.ElideMiddle, room))
+        painter.drawText(bottom, Qt.AlignVCenter, metrics.elidedText(doing, Qt.ElideRight, room))
         painter.restore()
 
 

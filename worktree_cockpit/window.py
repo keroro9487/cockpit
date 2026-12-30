@@ -21,7 +21,7 @@ from worktree_cockpit.git.ops import main_checkout, unfinished, unneeded
 from worktree_cockpit.git.pane import DiffView, GitPanel
 from worktree_cockpit.runner import Runner
 from worktree_cockpit.sessions import (ASK_DIR, COMMIT_PROMPT, COMMIT_TOOLS, RESTORE_PROMPT, SAVE_PROMPT, age_label,
-                      branch_of, checkout_for, checkout_of, claude_argv, current_name, handoff_path, has_transcript,
+                      branch_of, checkout_for, checkout_of, claude_argv, current_name, handoff_path, has_transcript, last_prompt,
                       only_shell_running, session_color,
                       shell_argv, status_label, worktree_command)
 from worktree_cockpit.terminal.terminal import DEFAULT_FONT, Terminal
@@ -404,7 +404,6 @@ class Cockpit(QMainWindow):
             if not item:  # new ones go to the end: rows never move under the mouse
                 item = QListWidgetItem()
                 item.setData(Qt.UserRole, path)
-                item.setToolTip(path)
                 self.list.addItem(item)
             entry = self.live(path)
             if entry and session:  # /clear and /resume change the conversation, so remember the latest one
@@ -418,7 +417,10 @@ class Cockpit(QMainWindow):
             name, folder = (session["name"], os.path.basename(path)) if session else ("Ask", "side chat")
             if session and held and self.repo_key(path) in held:
                 text += " · bot needs you"
-            item.setText(f"{name}\n{folder} · {text}")
+            prompt = last_prompt(session["id"] if session else self.ask_id)
+            # " · " separates it from the state
+            item.setText(f"{name}\n{prompt.replace(' · ', ' ') or folder} · {text}")
+            item.setToolTip(f"{path}\n{prompt[:300]}" if prompt else path)
             item.setForeground(QColor(color))
         self.apply_filter()  # names and states change
         self.update_new_button()
