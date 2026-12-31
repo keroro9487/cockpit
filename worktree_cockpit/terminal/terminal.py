@@ -43,11 +43,12 @@ class Pty(QObject):
         super().__init__(parent)
         self.cwd, self.argv, self.console, self.pid = cwd, argv, None, None
         self.exited = False
+        self.env = {}  # on top of the app's own; read when the page is there and the command starts
 
     @Slot(int, int)
     def start(self, rows, cols):
         try:
-            self.console = Console(self.cwd, self.argv, child_env(), rows, cols)
+            self.console = Console(self.cwd, self.argv, {**child_env(), **self.env}, rows, cols)
         except OSError as e:  # on Windows a missing command fails here
             self.exited = True
             self.received.emit(base64.b64encode(f"Cannot start {self.argv[0]}: {e}".encode()).decode())

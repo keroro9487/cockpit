@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication, QListWidget, QListWidgetItem, QStyle
 from worktree_cockpit import sessions
 from worktree_cockpit import window as main_window
 from worktree_cockpit.cli import new as cli_new
+from worktree_cockpit.terminal import terminal
 from worktree_cockpit.widgets.cards import SessionDelegate
 
 
@@ -119,12 +120,17 @@ def app():
     return QApplication.instance() or QApplication([])
 
 
-def test_the_card_of_a_session_with_tasks_shows_them(app, transcript, monkeypatch, tmp_path):
+@pytest.fixture
+def isolated(app, monkeypatch, tmp_path):
+    """Windows made in the test have settings and state of their own."""
     monkeypatch.setattr(main_window, "QSettings",
                         lambda *names: QSettings(str(tmp_path / "settings.ini"), QSettings.IniFormat))
     for name in ("STATE", "REQUESTS", "NOTES"):
         monkeypatch.setattr(cli_new, name, str(tmp_path / name))
     monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+
+
+def test_the_card_of_a_session_with_tasks_shows_them(isolated, transcript):
     transcript.create("A")
     transcript.update("1", "in_progress")
     window = main_window.Cockpit()
@@ -157,3 +163,34 @@ def test_progress_is_drawn_at_the_right_of_the_name(app):
     left, right = QRect(0, 0, 200, 60), QRect(200, 0, 200, 60)
     assert without.copy(left) == with_tasks.copy(left)
     assert without.copy(right) != with_tasks.copy(right)
+
+
+def test_the_task_list_setting_reaches_a_claude_started_after_a_restart(isolated, monkeypatch, tmp_path):
+    started = []
+
+    def console(cwd, argv, env, rows, cols):
+        started.append((argv[0], env.get("CLAUDE_CODE_ENABLE_TODO_TOOLS"), "PATH" in env))
+        raise OSError
+
+    monkeypatch.setattr(terminal, "Console", console)
+    monkeypatch.delenv("CLAUDE_CODE_ENABLE_TODO_TOOLS", raising=False)
+
+    def start():
+        window = main_window.Cockpit()  # as after a restart
+        window.sessions = {str(tmp_path): {"id": "s", "name": "a"}}
+        window.show_session(str(tmp_path))
+        window.terminals[str(tmp_path)].pty.start(24, 80)  # what the page does once it is there
+        return window
+
+    window = start()
+    for on, result in ((True, main_window.QDialog.Rejected), (True, main_window.QDialog.Accepted),
+                       (False, main_window.QDialog.Accepted)):
+        def fill(dialog):
+            dialog.task_list.setChecked(on)
+            return result
+
+        monkeypatch.setattr(main_window.SettingsDialog, "exec", fill)
+        window.edit_settings()
+        window.settings.sync()
+        window = start()
+    assert started == [("claude", value, True) for value in (None, None, "1", None)]

@@ -229,12 +229,13 @@ class Cockpit(QMainWindow):
         paths = {key: self.settings.value(key, "") for key in ("worktree_dir", "ask_dir", "diff_tool")}
         chosen = self.settings.value("theme", theme.DEFAULT)
         dialog = SettingsDialog(self, *before, self.set_font, self.settings.value("commit_model", ""), paths, chosen,
-                                self.set_theme)
+                                self.set_theme, self.settings.value("task_list", False, type=bool))
         if dialog.exec() == QDialog.Accepted:
             self.set_font(*dialog.choice())
             for key, value in zip(("font_family", "font_size", "diff_font_size", "git_font_size"), dialog.choice()):
                 self.settings.setValue(key, value)
             self.settings.setValue("commit_model", dialog.commit_model.currentData())
+            self.settings.setValue("task_list", dialog.task_list.isChecked())
             for key, edit in dialog.paths.items():
                 self.settings.setValue(key, edit.value())
             self.settings.setValue("theme", dialog.theme.currentText())
@@ -576,6 +577,8 @@ class Cockpit(QMainWindow):
             conversation, name = (session["id"], session["name"]) if session else (self.ask_id, "ask")
             argv = claude_argv(conversation, name, prompt, self.settings.value("worktree_dir", ""))
             terminal = self.terminals[path] = Terminal(folder, argv)
+            if self.settings.value("task_list", False, type=bool):  # else it may have no task tools
+                terminal.pty.env["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = "1"
             self.wire_keys(terminal)
             tabs = self.tabs_of(path)
             tabs.insertTab(0, terminal, "Claude")

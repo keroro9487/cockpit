@@ -3,7 +3,7 @@ import os
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QFontInfo
-from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFontComboBox, QFormLayout,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFontComboBox, QFormLayout,
                                QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton, QSpinBox,
                                QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
@@ -174,12 +174,14 @@ class PathEdit(QWidget):
 
 
 class SettingsDialog(QDialog):
-    """The theme, the code font and the font sizes, the model of AI Commit, the folders and the diff tool.
+    """The theme, the code font and the font sizes, the model of AI Commit, the folders, the diff tool and
+    whether Claude has its task list.
     changed(family, size, diff_size, git_size) is called on every font change and themed(name) on every theme picked,
     to preview them.
     """
 
-    def __init__(self, parent, family, size, diff_size, git_size, changed, commit_model, paths, theme_name, themed):
+    def __init__(self, parent, family, size, diff_size, git_size, changed, commit_model, paths, theme_name, themed,
+                 task_list=False):
         super().__init__(parent)
         self.setWindowTitle("Settings")
         self.theme = QComboBox()
@@ -201,6 +203,9 @@ class SettingsDialog(QDialog):
             self.commit_model.addItem(model.capitalize(), model)
         self.commit_model.setCurrentIndex(max(0, self.commit_model.findData(commit_model)))
         self.commit_model.setToolTip("Commits in the background, on a copy of the conversation")
+        self.task_list = QCheckBox("Show progress on the cards (after Restart)", checked=task_list)
+        self.task_list.setToolTip("Gives Claude its task tools, which use some more tokens.\n"
+                                  "Claude decides when to keep a list, mostly for work of several steps.")
         self.paths = {}  # setting -> PathEdit
         for key, placeholder, hint in (
                 ("worktree_dir", "Asked for when the first worktree is made",
@@ -218,7 +223,8 @@ class SettingsDialog(QDialog):
                                     ("Git pane font size", self.git_size))),
                     ("Folders", (("Create worktrees in", self.paths["worktree_dir"]),
                                  ("Run Ask session in", self.paths["ask_dir"]))),
-                    ("Git", (("Diff tool", self.paths["diff_tool"]), ("AI Commit model", self.commit_model))))
+                    ("Git", (("Diff tool", self.paths["diff_tool"]), ("AI Commit model", self.commit_model))),
+                    ("Claude", (("Task list", self.task_list),)))
         lay = QVBoxLayout(self)
         forms = []
         for title, rows in sections:

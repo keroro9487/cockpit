@@ -39,7 +39,8 @@ cd cockpit
   `<worktree folder>/<project>/<branch>`; the app asks for the folder the first time. With the branch left empty, it runs in the repository folder.
   A worktree has one session: where there is one already, the button reads **Go to Session**.
 - **Task progress**: when Claude keeps a task list, its session's card shows how many tasks are done and the current one,
-  such as `2/5 Running the tests`. It is read from the transcript; Claude is not asked to keep a list.
+  such as `2/5 Running the tests`. Turn it on
+  with **Task list** in the settings; Claude itself decides when to keep a list.
 - **Unfinished work** (the hourglass above the list) lists the uncommitted and unpushed work of every repository used here, also
   what no session shows. It looks when you open it. **Show** opens a worktree in the git pane without
   starting Claude. Repositories never used in the app are not looked at, nor are stashes.
@@ -73,7 +74,7 @@ cd cockpit
 
 ## Settings
 
-**Appearance** has the theme and the code font, with one size for the terminals and one for the diff and commit message, and the font size of the rest of the git pane. Ctrl + mouse wheel over a terminal, the diff or the git pane changes its size too. **Git** has the diff tool and the model of AI Commit.
+**Appearance** has the theme and the code font, with one size for the terminals and one for the diff and commit message, and the font size of the rest of the git pane. Ctrl + mouse wheel over a terminal, the diff or the git pane changes its size too. **Git** has the diff tool and the model of AI Commit. **Claude** has **Task list**, off by default: it gives the sessions Claude's task tools, for the progress on the cards, at the cost of some more tokens. It applies to a Claude started afterwards, so press **Restart**.
 
 | Section | Setting | Empty means |
 |---|---|---|
