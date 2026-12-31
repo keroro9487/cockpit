@@ -537,7 +537,7 @@ def test_todo_list_per_repository(app, capsys, monkeypatch, tmp_path):
     panel.list.setCurrentRow(0)
     panel.set_repo(cli_todo.repo_of(main))
     assert [panel.list.item(i).text() for i in range(panel.list.count())] == ["here"]
-    assert panel.list.currentItem() is None and panel.title.text() == "To do · main"
+    assert panel.list.currentItem() is None and panel.title.toolTip() == "main"
 
 
 def test_todo_drag_and_star_click(app):
@@ -792,7 +792,7 @@ def test_unfinished_work_without_a_session_is_listed_and_shown(app, monkeypatch,
     assert dialog.choice()[2] == "parked"  # without a session first
 
 
-def test_clean_up_removes_only_the_ticked_sessions(app, monkeypatch, tmp_path):
+def test_remove_finished_keeps_sessions_with_work(app, monkeypatch, tmp_path):
     def git(path, *args):
         subprocess.run(["git", "-C", str(path), "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True,
                        capture_output=True)
@@ -810,16 +810,29 @@ def test_clean_up_removes_only_the_ticked_sessions(app, monkeypatch, tmp_path):
     window = main_window.Cockpit()
     window.sessions = {path: {"id": path, "name": os.path.basename(path)} for path in (clean, dirty, gone)}
     window.refresh()
-    seen = []
+    assert window.remove_button.isHidden()
 
-    def confirm(dialog):
-        seen.append(dialog.choice())
-        return main_window.QDialog.Accepted
+    done = watch.event("merged", "merged", "Done with: merged")
+    window.events = {dirty: [done], gone: [done]}  # dirty was given work after the watcher looked
+    window.refresh()
+    assert window.remove_button.text() == "Remove 2 finished sessions"
 
-    monkeypatch.setattr(main_window.CleanUpDialog, "exec", confirm)
-    window.clean_up()
-    wait_for(app, lambda: seen)
-    assert seen == [[gone]]
+    reply = [main_window.QDialog.Rejected]
+    monkeypatch.setattr(main_window.RemoveDialog, "exec", lambda dialog: reply[0])
+    window.remove_button.click()
+    assert list(window.sessions) == [clean, dirty, gone]
+    reply[0] = main_window.QDialog.Accepted
+    choice = main_window.RemoveDialog.choice
+
+    def untick_all(dialog):
+        dialog.tree.topLevelItem(0).setCheckState(0, main_window.Qt.Unchecked)
+        return choice(dialog)
+
+    monkeypatch.setattr(main_window.RemoveDialog, "choice", untick_all)
+    window.remove_button.click()
+    assert list(window.sessions) == [clean, dirty, gone]  # the only one offered was unticked
+    monkeypatch.setattr(main_window.RemoveDialog, "choice", choice)
+    window.remove_button.click()
     assert list(window.sessions) == [clean, dirty]
 
 
@@ -844,6 +857,38 @@ def pushed(tmp_path):
     commit(side, "commit", "-am", "on side")
     commit(side, "push", "-q", "-u", "origin", "side")
     return repo, side
+
+
+def test_delete_worktree_keeps_what_would_be_lost(pushed, tmp_path):
+    repo, side = pushed
+    (tmp_path / "side" / "f").write_text("dirty")
+    with pytest.raises(RuntimeError):
+        main_window.delete_worktree(side)
+    with pytest.raises(RuntimeError):
+        main_window.delete_worktree(repo)  # the main checkout
+    commit(side, "commit", "-am", "not pushed")
+    commit(repo, "push", "-q", "origin", "--delete", "side")  # done with, but its commits are on no remote
+    assert "kept" in main_window.delete_worktree(side)
+    assert not os.path.exists(side) and subprocess.run(["git", "-C", repo, "branch", "--format=%(refname:short)"], capture_output=True,
+                                                          text=True).stdout.split() == ["main", "side"]
+
+
+def test_remove_with_delete_takes_worktree_and_branch(app, pushed, monkeypatch):
+    repo, side = pushed
+    monkeypatch.setattr(watch, "pull_request", lambda path: {})
+    window = main_window.Cockpit()
+    window.sessions = {side: {"id": "1", "name": "A"}}
+    window.refresh()
+
+    def tick(dialog):
+        dialog.delete_box.setChecked(True)
+        return main_window.QDialog.Accepted
+
+    monkeypatch.setattr(main_window.RemoveDialog, "exec", tick)
+    window.ask_remove([side])
+    wait_for(app, lambda: not window.deleter.busy)
+    assert not window.sessions and not os.path.exists(side)
+    assert "side" not in subprocess.run(["git", "-C", repo, "branch"], capture_output=True, text=True).stdout
 
 
 def test_watch_tells_behind_conflict_and_deleted(pushed, monkeypatch, tmp_path):
@@ -1133,25 +1178,18 @@ def test_run_button_says_what_a_click_does(runnable, monkeypatch):
     assert button.text() == "Run app"
 
 
-def test_clean_up_leaves_out_a_session_with_a_running_command(runnable, monkeypatch):
+def test_remove_finished_leaves_out_a_session_with_a_running_command(runnable, monkeypatch):
     window = runnable.window
     answer(monkeypatch, "serve")
     window.select(runnable.main)
     window.run_button.click()
-    monkeypatch.setattr(main_window, "unneeded", lambda path: ("merged", True))
-    monkeypatch.setattr(window.cleaner, "run", lambda work, then: then(work()))
-    offered = []
-
-    class Dialog:
-        def __init__(self, parent, rows):
-            offered.extend(row[0] for row in rows)
-
-        def exec(self):
-            return main_window.QDialog.Rejected
-
-    monkeypatch.setattr(main_window, "CleanUpDialog", Dialog)
-    window.clean_up()
-    assert offered == [runnable.tree]
+    done = watch.event("merged", "merged", "Done with: merged")
+    window.events = {runnable.main: [done], runnable.tree: [done]}
+    assert window.removable() == [runnable.tree]
+    # asked for by name, from its menu, it goes although its command runs
+    monkeypatch.setattr(main_window.RemoveDialog, "exec", lambda dialog: main_window.QDialog.Accepted)
+    window.ask_remove([runnable.main])
+    assert runnable.main not in window.sessions and not window.run_active(runnable.main)
 
 
 def test_stopping_the_tree_ends_what_the_command_started(tmp_path):

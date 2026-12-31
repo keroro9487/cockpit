@@ -5,6 +5,7 @@ from PySide6.QtWidgets import QLabel, QStyle, QStyledItemDelegate
 
 from worktree_cockpit.sessions import session_color
 from worktree_cockpit.widgets import theme
+from worktree_cockpit.widgets.icons import draw_creature
 
 
 class SessionDelegate(QStyledItemDelegate):
@@ -29,8 +30,9 @@ class SessionDelegate(QStyledItemDelegate):
         background = QColor(theme.current.raised if selected or option.state & QStyle.State_MouseOver else theme.current.surface)
         painter.fillPath(shape, background)
         event = state.endswith((" · CI failed", " · review", " · conflict"))
-        if state.startswith("needs you") or event:  # stands out from across the room
-            tint = QColor(color if state.startswith("needs you") else theme.current.red)
+        finished = state.endswith(" · can remove")
+        if state.startswith("needs you") or event or finished:  # stands out from across the room
+            tint = QColor(color if state.startswith("needs you") else theme.current.red if event else theme.current.green)
             tint.setAlpha(45)
             painter.fillPath(shape, tint)
         painter.setClipPath(shape)
@@ -41,6 +43,13 @@ class SessionDelegate(QStyledItemDelegate):
             painter.drawPath(shape)
 
         inner = card.toRect().adjusted(14, 6, -10, -6)
+        path = index.data(Qt.UserRole)
+        cell = max(1, min(inner.height(), 35) // 7)  # whole pixels, so that the squares stay sharp
+        side = 7 * cell
+        painter.setRenderHint(QPainter.Antialiasing, False)
+        draw_creature(painter, inner.left(), inner.top() + (inner.height() - side) // 2, cell, path, session_color(path))
+        painter.setRenderHint(QPainter.Antialiasing)
+        inner.setLeft(inner.left() + side + 10)
         height = inner.height() // 2
         top = QRect(inner.left(), inner.top(), inner.width(), height)
         bottom = top.translated(0, height)

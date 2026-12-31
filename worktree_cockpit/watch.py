@@ -143,4 +143,4 @@ def short(found):
     """The few words of an event for the session's card."""
     if found["kind"] == "behind":
         return "conflict" if found["key"].endswith(":conflict") else "behind"
-    return {"ci": "CI failed", "review": "review", "merged": "done with"}[found["kind"]]
+    return {"ci": "CI failed", "review": "review", "merged": "can remove"}[found["kind"]]

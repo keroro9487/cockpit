@@ -1,7 +1,8 @@
 """Icons, drawn here so that there are no image files."""
+import hashlib
 import math
 
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
 
 from worktree_cockpit.widgets import theme
@@ -34,6 +35,41 @@ def line_icon(*strokes):
     return QIcon(pixmap)
 
 
+def app_icon():
+    """A branch leaving its line, on a blue tile."""
+    pixmap = QPixmap(256, 256)
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(QColor("#3b6fd4"))
+    painter.drawRoundedRect(QRectF(8, 8, 240, 240), 56, 56)
+    painter.setPen(QPen(QColor("#ffffff"), 20, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    painter.drawLine(QPointF(86, 70), QPointF(86, 186))
+    painter.drawPolyline(QPolygonF([QPointF(86, 160), QPointF(174, 116), QPointF(174, 90)]))
+    painter.setBrush(QColor("#ffffff"))
+    for x, y in ((86, 66), (86, 192), (174, 78)):
+        painter.drawEllipse(QPointF(x, y), 16, 16)
+    painter.end()
+    return QIcon(pixmap)
+
+
+def creature(seed):
+    """The cells of a 7 x 7 pixel creature, the same for the same seed. Mirrored, with a body and two eyes."""
+    bits = int.from_bytes(hashlib.md5(seed.encode()).digest(), "big")
+    body = {(x, y) for x in (2, 3) for y in (2, 3, 4)}
+    maybe = [(x, y) for y in range(7) for x in range(4) if (x, y) not in body]
+    left = body | {cell for i, cell in enumerate(maybe) if bits >> i & 1}
+    left.discard((2, 3))  # the eye
+    return left | {(6 - x, y) for x, y in left}
+
+
+def draw_creature(painter, left, top, cell, seed, color):
+    """The creature of seed, each of its cells a square of CELL whole pixels."""
+    for x, y in creature(seed):
+        painter.fillRect(left + x * cell, top + y * cell, cell, cell, QColor(color))
+
+
 def arrow_icon(down):
     """Down for pull, up for push."""
     tip, wing = (54, 36) if down else (10, 28)
@@ -55,6 +91,20 @@ def restart_icon():
     """An arrow around a circle."""
     arc = [(32 + 21 * math.cos(math.radians(a)), 34 + 21 * math.sin(math.radians(a))) for a in range(-30, 271, 15)]
     return line_icon(arc, [(53, 8), (51, 24), (35, 22)])
+
+
+def settings_icon():
+    """A gear."""
+    teeth = [(32 + r * math.cos(math.radians(a + d)), 32 + r * math.sin(math.radians(a + d)))
+             for a in range(0, 360, 45) for d, r in ((-14, 20), (-8, 28), (8, 28), (14, 20))]
+    hole = [(32 + 8 * math.cos(i * math.pi / 12), 32 + 8 * math.sin(i * math.pi / 12)) for i in range(25)]
+    return line_icon(teeth + teeth[:1], hole)
+
+
+def todo_icon():
+    """Two ticked rows."""
+    return line_icon([(6, 16), (13, 23), (25, 9)], [(34, 17), (58, 17)],
+                     [(6, 46), (13, 53), (25, 39)], [(34, 47), (58, 47)])
 
 
 def compact_icon():
@@ -96,7 +146,3 @@ def unfinished_icon():
                      [(18, 8), (18, 18), (46, 46), (46, 56)], [(46, 8), (46, 18), (18, 46), (18, 56)])
 
 
-def clean_up_icon():
-    """A list with a row crossed off."""
-    return line_icon([(8, 14), (56, 14)], [(8, 32), (30, 32)], [(8, 50), (30, 50)],
-                     [(40, 33), (56, 49)], [(56, 33), (40, 49)])

@@ -1,4 +1,4 @@
-"""The dialogs: the unfinished work, the clean-up, the Run commands, and the settings."""
+"""The dialogs: the unfinished work, the removal of sessions, the Run commands, and the settings."""
 import os
 
 from PySide6.QtCore import Qt
@@ -104,37 +104,42 @@ class UnfinishedDialog(QDialog):
         return item and item.data(0, Qt.UserRole)
 
 
-class CleanUpDialog(QDialog):
-    """The sessions that look done with, ticked where that is sure. rows: (path, name, reason, sure)."""
+class RemoveDialog(QDialog):
+    """Ask which sessions go from the list, and whether their worktrees and branches go too. rows: (path, name,
+    repository, whether its worktree may be deleted)."""
 
     def __init__(self, parent, rows):
         super().__init__(parent)
-        self.setWindowTitle("Clean up sessions")
-        self.resize(700, 400)
+        self.setWindowTitle("Remove sessions")
+        self.resize(800, 360)
         self.tree = QTreeWidget(rootIsDecorated=False)
-        self.tree.setHeaderLabels(["Session", "Why"])
-        for path, name, reason, sure in sorted(rows, key=lambda row: not row[3]):
-            item = QTreeWidgetItem([name, reason])
+        self.tree.setHeaderLabels(["Session", "Repository", "Worktree"])
+        for path, name, repo, deletable in rows:
+            item = QTreeWidgetItem([name, repo, path if deletable else f"{path} (kept)"])
             item.setData(0, Qt.UserRole, path)
-            item.setToolTip(0, path)
-            item.setCheckState(0, Qt.Checked if sure else Qt.Unchecked)
+            item.setCheckState(0, Qt.Checked)
             self.tree.addTopLevelItem(item)
         for column in range(self.tree.columnCount()):
             self.tree.resizeColumnToContents(column)
-        buttons = QDialogButtonBox(QDialogButtonBox.Cancel if rows else QDialogButtonBox.Close)
+        self.delete_box = QCheckBox("Also delete worktree and local branch (ignored files such as .env go with it)")
+        self.delete_box.setEnabled(any(row[3] for row in rows))
+        buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
+        buttons.addButton("Remove", QDialogButtonBox.AcceptRole)
+        buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        if rows:
-            buttons.addButton("Remove from list", QDialogButtonBox.AcceptRole).clicked.connect(self.accept)
         lay = QVBoxLayout(self)
-        lay.addWidget(QLabel("Remove the ticked sessions from the list. Their worktrees and branches are kept."
-                             if rows else "Every session still has work."))
+        lay.addWidget(QLabel("Remove the ticked sessions from the list? Their Claude and terminals are stopped."))
         lay.addWidget(self.tree)
+        lay.addWidget(self.delete_box)
         lay.addWidget(buttons)
 
     def choice(self):
         """The worktrees of the ticked sessions."""
         items = map(self.tree.topLevelItem, range(self.tree.topLevelItemCount()))
         return [item.data(0, Qt.UserRole) for item in items if item.checkState(0) == Qt.Checked]
+
+    def delete_files(self):
+        return self.delete_box.isChecked()
 
 
 class PathEdit(QWidget):

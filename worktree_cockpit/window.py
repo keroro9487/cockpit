@@ -1,4 +1,5 @@
 """Worktree Cockpit: several Claude Code sessions side by side, each with its git worktree."""
+import ctypes
 import glob
 import json
 import os
@@ -8,7 +9,7 @@ import sys
 import time
 import uuid
 
-from PySide6.QtCore import QEvent, QProcess, QSettings, Qt, QTimer
+from PySide6.QtCore import QEvent, QProcess, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QFontInfo, QKeySequence, QShortcut
 from PySide6.QtQuickWidgets import QQuickWidget
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
@@ -18,7 +19,8 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, 
 from worktree_cockpit import crash, watch
 from worktree_cockpit.cli import new as cli_new
 from worktree_cockpit.cli import todo as cli_todo
-from worktree_cockpit.git.ops import main_checkout, unfinished, unneeded
+from worktree_cockpit.git.ops import (delete_worktree, linked_worktree, main_checkout,
+                                      unfinished, unneeded)
 from worktree_cockpit.git.pane import DiffView, GitPanel
 from worktree_cockpit.sessions import (ASK_DIR, COMMIT_PROMPT, COMMIT_TOOLS, RESTORE_PROMPT, SAVE_PROMPT, age_label,
                       branch_of, checkout_for, checkout_of, claude_argv, current_name, handoff_path, has_transcript, last_prompt,
@@ -28,11 +30,12 @@ from worktree_cockpit.terminal.terminal import DEFAULT_FONT, Terminal
 from worktree_cockpit.widgets import theme
 from worktree_cockpit.widgets.background import Background
 from worktree_cockpit.widgets.cards import Header, SessionDelegate
-from worktree_cockpit.widgets.dialogs import (MAX_FONT_SIZE, MIN_FONT_SIZE, CleanUpDialog, RunCommandsDialog,
+from worktree_cockpit.widgets.dialogs import (MAX_FONT_SIZE, MIN_FONT_SIZE, RemoveDialog, RunCommandsDialog,
                                               SettingsDialog, UnfinishedDialog)
 from worktree_cockpit.widgets.events import EventBar
-from worktree_cockpit.widgets.icons import (clean_up_icon, clear_icon, commit_icon, compact_icon, plus_icon,
-                                            restart_icon, restore_icon, run_icon, save_icon, terminal_icon, unfinished_icon)
+from worktree_cockpit.widgets.icons import (app_icon, clear_icon, commit_icon, compact_icon, plus_icon,
+                                            restart_icon, restore_icon, run_icon, save_icon, settings_icon,
+                                            terminal_icon, unfinished_icon)
 from worktree_cockpit.widgets.session_form import SessionForm
 from worktree_cockpit.widgets.tasks import TaskStrip
 from worktree_cockpit.widgets.todo import TodoPanel
@@ -72,7 +75,6 @@ class Cockpit(QMainWindow):
         self.ask_id = self.settings.value("ask", "") or str(uuid.uuid4())
         self.asking = False  # a suggested session is on screen
         self.finder = Background(self)  # looks for unfinished work when the list is asked for
-        self.cleaner = Background(self)  # looks for sessions that are done with
         Terminal.font_choice = (self.settings.value("font_family", DEFAULT_FONT),
                                 int(self.settings.value("font_size", 16)))
         family, size = Terminal.font_choice
@@ -84,6 +86,7 @@ class Cockpit(QMainWindow):
         # repository, as repo_key() names it -> the kinds of events it is not watched for
         self.watch_off = json.loads(self.settings.value("watch_off", "{}"))
         self.watcher = Background(self)
+        self.deleter = Background(self)  # deletes the worktrees of removed sessions
         self.watch_due = 0  # time.monotonic() of the next look
         for stale in glob.glob(os.path.join(cli_new.REQUESTS, "*.json")):  # sent while the app was closed
             os.remove(stale)
@@ -113,8 +116,7 @@ class Cockpit(QMainWindow):
         for icon, tip, clicked in (
                 (plus_icon, "New session", self.open_new_session),
                 (unfinished_icon, "Unfinished work: uncommitted or unpushed, in any repository used here",
-                 self.show_unfinished),
-                (clean_up_icon, "Clean up sessions: find those done with and remove them from the list", self.clean_up)):
+                 self.show_unfinished)):
             button = QPushButton(icon(), "", toolTip=tip)
             button.clicked.connect(lambda _=False, clicked=clicked: clicked())
             title.addWidget(button)
@@ -125,6 +127,9 @@ class Cockpit(QMainWindow):
         lay.addLayout(title)
         lay.addWidget(self.filter)
         lay.addWidget(self.list)
+        self.remove_button = QPushButton(clicked=lambda: self.remove_finished(), autoDefault=False)
+        self.remove_button.hide()
+        lay.addWidget(self.remove_button)
         ask = QListWidgetItem()  # the first row, for good
         ask.setData(Qt.UserRole, ASK)
         ask.setToolTip("A chat beside the sessions, in no worktree")
@@ -204,8 +209,11 @@ class Cockpit(QMainWindow):
         self.setCentralWidget(split)
 
         toolbar = QToolBar(movable=False)
-        toolbar.addAction("Settings…").triggered.connect(self.edit_settings)
-        restart = toolbar.addAction("Restart")
+        toolbar.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        toolbar.setIconSize(QSize(16, 16))
+        self.settings_action = toolbar.addAction(settings_icon(), "Settings…")
+        self.settings_action.triggered.connect(self.edit_settings)
+        restart = self.restart_action = toolbar.addAction(restart_icon(), "Restart")
         restart.setToolTip("Close the app and start it again, on the same session")
         restart.triggered.connect(self.restart)
         self.addToolBar(toolbar)
@@ -257,6 +265,8 @@ class Cockpit(QMainWindow):
         self.save_button.setIcon(save_icon())
         self.restore_button.setIcon(restore_icon())
         self.commit_button.setIcon(commit_icon())
+        self.settings_action.setIcon(settings_icon())
+        self.restart_action.setIcon(restart_icon())
         for button, icon in self.list_buttons:
             button.setIcon(icon())
         self.refresh()  # the session rows
@@ -360,7 +370,7 @@ class Cockpit(QMainWindow):
                 self.send_command(found["prompt"])
                 self.dismiss(found)
         elif not self.working(path) and self.may_stop_run(path):
-            self.remove(path)
+            self.ask_remove([path])
         else:
             self.statusBar().showMessage("The session is still at work", 3000)
 
@@ -438,25 +448,86 @@ class Cockpit(QMainWindow):
         if path != repo:  # the form takes a branch for a worktree; the repository folder is the one without
             self.form.branch.setCurrentText(branch)
 
-    # ------------------------------------------------------------ clean up
+    # ------------------------------------------------------------ finished sessions
 
     def working(self, path):
         """Whether that session's Claude is in the middle of something."""
         return (self.live(path) or {}).get("status") in ("busy", "waiting", "shell")
 
-    def clean_up(self):
-        def show(found):
-            rows = [(path, self.sessions[path]["name"], *why) for path, why in found
-                    if why and path in self.sessions and not self.working(path) and not self.run_active(path)]
-            dialog = CleanUpDialog(self, rows)
-            if dialog.exec() == QDialog.Accepted:
-                for path in dialog.choice():
-                    # it may have gone, or been given work, while the dialog was open
-                    if path in self.sessions and not self.working(path) and not self.run_active(path):
-                        self.remove(path)
+    def removable(self):
+        """The sessions whose card says they can be removed, and that are not at work."""
+        return [path for path in self.sessions
+                if any(e["kind"] == "merged" for e in self.shown_events(path))
+                and not self.working(path) and not self.run_active(path)]
 
-        paths = list(self.sessions)
-        self.look(self.cleaner, "Checking the sessions", lambda: [(path, unneeded(path)) for path in paths], show)
+    def update_remove_button(self):
+        count = len(self.removable())
+        self.remove_button.setText(f"Remove {count} finished session{'s' if count > 1 else ''}")
+        self.remove_button.setVisible(bool(count))
+
+    def remove_finished(self):
+        # looked at again: what the watcher found may be minutes old, and there may be new work since
+        paths = [path for path in self.removable() if unneeded(path)]
+        if not paths:
+            self.statusBar().showMessage("Those sessions have new work", 3000)
+            return
+        self.ask_remove(paths)
+
+    def ask_remove(self, paths):
+        """Ask, then take the sessions off the list, and delete their worktrees if that was ticked."""
+        rows = [(path, self.sessions[path]["name"], os.path.basename(self.repo_key(path)),
+                 linked_worktree(path) and bool(unneeded(path))) for path in paths]
+        # what is at work or running now, the user has seen and agreed to stop
+        busy = {path for path in paths if self.working(path) or self.run_active(path)}
+        dialog = RemoveDialog(self, rows)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        delete = dialog.delete_files()
+        if delete and self.deleter.busy:
+            self.statusBar().showMessage("Still deleting the last ones", 3000)
+            return
+        doomed = {}  # worktree -> its session, to put back if the worktree cannot be deleted
+        deletable = {path for path, *_, may in rows if may}
+        for path in dialog.choice():
+            # it may have gone, or been given work, while the question was open
+            if path not in self.sessions or path not in busy and (self.working(path) or self.run_active(path)):
+                continue
+            if delete and path in deletable:
+                doomed[path] = self.sessions[path]
+                self.stop_trees(path)  # whatever still sits in the folder would keep it from going
+            self.remove(path)
+        self.refresh()
+        if doomed:
+            self.look(self.deleter, "Deleting worktrees", lambda: self.delete_worktrees(doomed),
+                      lambda result: self.on_deleted(doomed, *result))
+
+    def stop_trees(self, path):
+        tabs = self.tabs.get(path)
+        for terminal in [self.terminals.get(path), *(tabs.widget(i) for i in range(tabs.count() if tabs else 0))]:
+            if terminal:
+                terminal.pty.stop(tree=True)
+
+    def delete_worktrees(self, paths):
+        """(worktree -> why it could not be deleted, notes on the branches kept). Runs in a thread."""
+        failed, kept = {}, []
+        for path in paths:
+            try:
+                pr = watch.pull_request(path) or {}
+                note = delete_worktree(path, pr.get("headRefOid") if pr.get("state") == "MERGED" else None)
+            except (RuntimeError, OSError) as e:
+                failed[path] = str(e)
+            else:
+                kept += [note] if note else []
+        return failed, kept
+
+    def on_deleted(self, doomed, failed, kept):
+        for path in failed:
+            self.sessions.setdefault(path, doomed[path])
+        self.save()
+        self.refresh()
+        lines = [f"{doomed[path]['name']}: {why}" for path, why in failed.items()] + kept
+        if lines:
+            QMessageBox.information(self, "Delete worktrees", "\n".join(lines))
 
     def on_listed(self, code, _status):
         try:
@@ -514,6 +585,7 @@ class Cockpit(QMainWindow):
         self.update_new_button()
         self.update_command_buttons()
         self.update_event_bar()
+        self.update_remove_button()
         if changed:
             self.save()
         if self.current in self.sessions:  # Claude may have moved to another folder
@@ -570,8 +642,8 @@ class Cockpit(QMainWindow):
             action.toggled.connect(lambda on, kind=kind: self.set_watched(path, kind, on))
         if not shutil.which("gh"):
             watched.addAction("CI and review comments need the gh CLI").setEnabled(False)
-        menu.addAction("Remove from list (stops its Claude, keeps the worktree)").triggered.connect(
-            lambda: self.may_stop_run(item.data(Qt.UserRole)) and self.remove(item.data(Qt.UserRole)))
+        menu.addAction("Remove from list…").triggered.connect(
+            lambda: self.may_stop_run(path) and self.ask_remove([path]))
         menu.exec(self.list.viewport().mapToGlobal(pos))
 
     def remove(self, path):
@@ -1131,7 +1203,10 @@ def carry_over_settings():
 
 
 def main():
+    if sys.platform == "win32":  # else the taskbar groups the window under Python, with Python's icon
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("worktree_cockpit.cockpit")
     app = QApplication(sys.argv)
+    app.setWindowIcon(app_icon())
     carry_over_settings()
     theme.apply(app, QSettings("worktree_cockpit", "cockpit").value("theme", theme.DEFAULT))
     signal.signal(signal.SIGINT, lambda *_: app.quit())

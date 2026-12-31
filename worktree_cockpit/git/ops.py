@@ -7,6 +7,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 
 AI_DIFF_LIMIT = 100_000  # characters
 CHANGED = ("del", "add", "chg")  # the kinds of side_by_side() rows that differ
@@ -113,6 +114,59 @@ def unneeded(path):
     if upstream and default and upstream != default and is_ancestor(path, "HEAD", default):
         return f"merged into {default}", True
     return "nothing uncommitted or unpushed", False
+
+
+def linked_worktree(path):
+    """Whether path is the top folder of a worktree that is not the main checkout, so one that may be deleted."""
+    if not os.path.isdir(path):
+        return False
+    top, main = git(path, "rev-parse", "--show-toplevel").strip(), main_checkout(path)
+    return bool(top and main) and os.path.samefile(top, path) and not os.path.samefile(main, path)
+
+
+def wait_unused(path):
+    """Wait for the programs just stopped to let go of the folder. Windows would delete only a part of one in use."""
+    aside = path.rstrip("/\\") + ".removing"
+    for _ in range(25):
+        try:
+            os.rename(path, aside)
+        except OSError:
+            time.sleep(0.2)
+            continue
+        os.rename(aside, path)
+        return
+    raise RuntimeError("another program is using the folder")
+
+
+def delete_worktree(path, merged_head=None):
+    """Delete a linked worktree, and its local branch if no commit would be lost with it; merged_head is the last commit
+    of a merged pull request of the branch. Returns why the branch was kept, else None; raises RuntimeError when the
+    worktree stays."""
+    if not linked_worktree(path):
+        raise RuntimeError("not a worktree of its own")
+    if not unneeded(path) or git_run(path, "status", "--porcelain", "-uall"):
+        raise RuntimeError("it has work that is only on this machine")
+    main = main_checkout(path)
+    branch = git(path, "symbolic-ref", "-q", "--short", "HEAD").strip()
+    head = git_run(path, "rev-parse", "HEAD").strip()
+    # also asked here: unneeded() does not count the commits of a branch whose remote one was deleted
+    pushed = head == merged_head or not int(git_run(path, "rev-list", "--count", "HEAD", "--not", "--remotes").strip())
+    if not branch and not pushed:
+        raise RuntimeError("its commits are on no branch and no remote")
+    default = default_remote_branch(path)
+    wait_unused(path)
+    git_run(main, "worktree", "remove", path)  # no --force: git refuses when something changed in the meantime
+    if not branch:
+        return None
+    if default and default.endswith(f"/{branch}"):
+        return f"branch {branch} kept: it is the default branch"
+    if not pushed:
+        return f"branch {branch} kept: it has commits that are on no remote"
+    try:
+        git_run(main, "branch", "-D", branch)  # -D: a squash merge leaves it unmerged as far as git can tell
+    except RuntimeError as e:
+        return f"branch {branch} kept: {e}"
+    return None
 
 
 def parse_log(text):
