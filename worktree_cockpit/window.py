@@ -198,6 +198,7 @@ class Cockpit(QMainWindow):
         for widget in (column, center, self.git):
             split.addWidget(widget)
         split.setSizes([300, 950, 650])
+        split.setContentsMargins(6, 0, 6, 0)  # the side panels off the window's edges, as wide as a handle
         self.setCentralWidget(split)
 
         toolbar = QToolBar(movable=False)

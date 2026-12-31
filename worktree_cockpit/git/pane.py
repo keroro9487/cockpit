@@ -454,8 +454,8 @@ class GitPanel(QMainWindow):
             self.details.setPlainText("Loading…" if path else "Not a git checkout")
             self.diff.clear()
             self.update_index_buttons()
+            self.statusBar().clearMessage()  # what the other checkout's git said
             if path:
-                self.statusBar().showMessage(path)
                 self.load_log()
         self.centralWidget().setEnabled(bool(path) and not self.writing)
 
