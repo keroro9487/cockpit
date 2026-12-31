@@ -25,11 +25,6 @@ COMMIT_MODELS = ["haiku", "sonnet", "opus"]  # besides the chat itself
 COMMIT_TOOLS = ",".join(f"Bash(git {c}:*)" for c in ("status", "diff", "log", "add", "commit"))  # nobody to ask
 # typed into the terminal, so one line each
 BARE_REPLIES = {"y", "yes", "ok", "okay", "go", "continue", "好", "好的", "可以", "繼續", "是", "對"}
-SAVE_PROMPT = ("Save a handoff note for a later conversation to {path} (replace any old one). Include: date, branch and "
-               "HEAD commit; the goal; what is done; what remains, in order; decisions and their reasons; what failed "
-               "or to watch out for. Write it for a reader who has seen none of this chat.")
-RESTORE_PROMPT = ("Read the handoff note {path} and check it against git status and the log, as it may be out of date. "
-                  "Then tell me where we are and what is next, and wait for my go-ahead.")
 COLORS = ["#2471a3", "#229954", "#d68910", "#7d3c98", "#17a589", "#c0392b", "#ba4a00", "#6c7a96"]
 
 
@@ -217,13 +212,6 @@ def task_progress(session_id):
         _task_lists[session_id] = TaskList(path)
     _task_lists[session_id].read()
     return _task_lists[session_id].label()
-
-
-def handoff_path(worktree):
-    """The worktree's handoff note: with the app's state, so that it is never committed."""
-    key = os.path.normcase(os.path.realpath(worktree))
-    name = f"{os.path.basename(key)}-{zlib.crc32(key.encode()):08x}.md"
-    return os.path.join(cli_new.STATE, "handoff", name)
 
 
 def claude_argv(session_id, name, prompt="", worktree_dir=""):

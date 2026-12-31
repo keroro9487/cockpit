@@ -120,16 +120,6 @@ def clear_icon():
                      [(27, 20), (6, 40), (24, 58), (45, 37)], [(16, 49), (26, 39)])
 
 
-def save_icon():
-    """An arrow into a tray."""
-    return line_icon([(32, 6), (32, 40)], [(18, 26), (32, 40), (46, 26)], [(8, 42), (8, 56), (56, 56), (56, 42)])
-
-
-def restore_icon():
-    """An arrow out of a tray."""
-    return line_icon([(32, 40), (32, 6)], [(18, 20), (32, 6), (46, 20)], [(8, 42), (8, 56), (56, 56), (56, 42)])
-
-
 def commit_icon():
     """A commit on its branch line."""
     circle = [(32 + 14 * math.cos(i * math.pi / 12), 32 + 14 * math.sin(i * math.pi / 12)) for i in range(25)]

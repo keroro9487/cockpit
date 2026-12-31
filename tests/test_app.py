@@ -268,29 +268,6 @@ def test_flash_when_a_session_needs_you_or_finishes(two, monkeypatch):
         assert len(flashes) == total
 
 
-def test_save_and_restore_the_handoff_note(two, monkeypatch, tmp_path):
-    window, status = two
-    sent = []
-    monkeypatch.setattr(main_window.cli_new, "STATE", str(tmp_path))
-    monkeypatch.setattr(window, "send_command", sent.append)
-    window.current = "/tmp/a"
-    status["/tmp/a"] = "idle"
-    window.refresh()
-    assert window.save_button.isEnabled() and not window.restore_button.isEnabled()  # nothing saved yet
-
-    window.save_button.click()
-    note = main_window.handoff_path("/tmp/a")
-    assert note != main_window.handoff_path("/tmp/b") and note.replace("\\", "/") in sent[0]
-    open(note, "w").close()  # what Claude does; its folder was made for it
-    window.refresh()
-    window.restore_button.click()
-    assert note.replace("\\", "/") in sent[1] and not any("\n" in prompt for prompt in sent)
-
-    status["/tmp/a"] = "busy"
-    window.refresh()
-    assert not window.save_button.isEnabled() and not window.restore_button.isEnabled()
-
-
 def test_commands_are_sent_only_to_an_idle_claude(two, monkeypatch):
     window, status = two
     sent = []

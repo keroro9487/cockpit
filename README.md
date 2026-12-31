@@ -50,9 +50,6 @@ cd cockpit
   delete worktree and local branch** there to delete them too. The main checkout, a worktree with uncommitted or
   unpushed work, a branch with commits on no remote and the remote branch are all kept. Ignored files such as `.env`
   go with the worktree for good.
-- **Save** has Claude write a handoff note for the worktree: what is done, what remains, decisions and pitfalls.
-  **Restore** has a later conversation read it, check it against git and wait for your go-ahead. The note is in
-  `~/.local/state/worktree_cockpit/handoff/`, outside the repository; Claude may ask for permission to use it.
 - **Events**: every five minutes while it is open, the app looks at each session's worktree with `git` and `gh`, without
   starting Claude. It marks the session's card and shows a row above the terminal for: failed CI checks or review comments
   by others on the branch's pull request, a branch behind or conflicting with the branch it grew from (origin's default, or the one the main checkout is on), and a branch that is
