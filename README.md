@@ -1,7 +1,7 @@
 # Worktree Cockpit
 
 One desktop window that runs several Claude Code sessions side by side, each in its own git worktree.
-Left: sessions, and the repository's to-do list and bot tasks. Center: the selected session's Claude, plus shell tabs.
+Left: sessions, and the repository's to-do list. Center: the selected session's Claude, plus shell tabs.
 Right: a git pane for its worktree, and a side chat.
 
 ## Requirements
@@ -50,12 +50,13 @@ cd cockpit
 - **Save** has Claude write a handoff note for the worktree: what is done, what remains, decisions and pitfalls.
   **Restore** has a later conversation read it, check it against git and wait for your go-ahead. The note is in
   `~/.local/state/worktree_cockpit/handoff/`, outside the repository; Claude may ask for permission to use it.
-- **Bots** (tab beside the to-do list): prompts that a headless Claude runs in the repository on a schedule, every
-  so many hours or daily, in the repository folder or in each worktree. They run only while the app is open; missed
-  runs are made up once. Nobody is asked during a run: a tool that neither the task nor your Claude settings allow is
-  denied, and by default a task only reads. One task of a repository runs at a time. When one needs you or fails, all
-  of that repository's tasks pause until you press **Continue**; double-click it to read why and open its
-  conversation. A bot waits while a Claude is working in the folder, but does not stop you from using it meanwhile.
+- **Events**: every five minutes while it is open, the app looks at each session's worktree with `git` and `gh`, without
+  starting Claude. It marks the session's card and shows a row above the terminal for: failed CI checks or review comments
+  by others on the branch's pull request, a branch behind or conflicting with the branch it grew from (origin's default, or the one the main checkout is on), and a branch that is
+  done with (merged, deleted on the remote, or its folder gone). **Give to Claude** sends a prompt for it to the session,
+  once its Claude is idle; a branch that is done with offers **Remove session** instead. **Dismiss** hides the row until
+  there is something new. Right-click a session to choose what its repository is watched for. CI and review comments need
+  the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`; the rest needs only git.
 - **Terminal** opens a shell (PowerShell on Windows) in the session's worktree.
 - **Run** starts a command of the repository, in a tab of its own in the session's worktree. A repository has a list of
   commands, each with a name, such as `app` for `.\start.cmd -Restart` and `test` for `uv run pytest`. **Run** asks for
@@ -101,9 +102,9 @@ light one there with `/theme`.
 |---|---|
 | `worktree_cockpit/window.py` | the main window |
 | `worktree_cockpit/crash.py` | logs uncaught errors |
-| `worktree_cockpit/bots.py`, `runner.py` | bot tasks: their schedule, and running them |
+| `worktree_cockpit/watch.py` | events of a worktree: CI, review comments, behind, merged |
 | `worktree_cockpit/sessions.py` | what a session runs: command lines, checkout, status |
-| `worktree_cockpit/widgets/` | to-do list, bot tasks, new-session form, dialogs, icons |
+| `worktree_cockpit/widgets/` | to-do list, event rows, new-session form, dialogs, icons |
 | `worktree_cockpit/git/` | the git pane |
 | `worktree_cockpit/terminal/` | the terminal widget |
 | `worktree_cockpit/cli/` | the scripts a Claude session runs |

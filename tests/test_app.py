@@ -11,12 +11,11 @@ from PySide6.QtGui import QAction, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QStyleOptionViewItem
 
-from worktree_cockpit import bots, crash, rename, sessions
+from worktree_cockpit import crash, rename, sessions, watch
 from worktree_cockpit import window as main_window
 from worktree_cockpit.cli import new as cli_new
 from worktree_cockpit.cli import todo as cli_todo
 from worktree_cockpit.git import pane as git_pane
-from worktree_cockpit.runner import Runner
 from worktree_cockpit.terminal.console import Console
 from worktree_cockpit.widgets import todo as todo_panel
 
@@ -824,105 +823,123 @@ def test_clean_up_removes_only_the_ticked_sessions(app, monkeypatch, tmp_path):
     assert list(window.sessions) == [clean, dirty]
 
 
-def bot_fields(**fields):
-    return {"name": "check", "prompt": "look", "hours": 4, "at": None, "where": "main", "tools": "Read",
-            "enabled": True, **fields}
+def commit(path, *args):
+    subprocess.run(["git", "-C", path, "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True,
+                   capture_output=True)
 
 
-def test_bot_schedule_and_pause():
-    first = bots.add("a", bot_fields(), 0)
-    second = bots.add("a", bot_fields(), 0)
-    other = bots.add("b", bot_fields(), 0)
-    assert bots.due(bots.load(), 100) == []
-    assert [t["id"] for t in bots.due(bots.load(), 4 * 3600)] == [first, other]  # one per repository, in order
-    bots.update(first, state="need_you")
-    assert [t["id"] for t in bots.due(bots.load(), 4 * 3600)] == [other]  # holds back its repository only
-    bots.resume("a")
-    bots.update(first, enabled=False)
-    assert [t["id"] for t in bots.due(bots.load(), 4 * 3600)] == [second, other]
-    noon = time.mktime((2026, 6, 1, 12, 0, 0, 0, 0, -1))
-    assert bots.next_run({"at": "13:00"}, noon) == noon + 3600
-    assert bots.next_run({"at": "12:00"}, noon) == noon + 24 * 3600
+@pytest.fixture
+def pushed(tmp_path):
+    """A worktree on a pushed branch of its own, and the main checkout; origin's default branch is main."""
+    origin, repo, side = (str(tmp_path / name) for name in ("origin", "repo", "side"))
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", origin], check=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+    (tmp_path / "repo" / "f").write_text("a\n")
+    commit(repo, "add", "f")
+    commit(repo, "commit", "-m", "first")
+    commit(repo, "remote", "add", "origin", origin)
+    commit(repo, "push", "-q", "-u", "origin", "main")
+    commit(repo, "worktree", "add", "-q", "-b", "side", side)
+    (tmp_path / "side" / "f").write_text("side\n")
+    commit(side, "commit", "-am", "on side")
+    commit(side, "push", "-q", "-u", "origin", "side")
+    return repo, side
 
 
-@pytest.mark.parametrize("code, out, state", [
-    (0, '{"structured_output": {"status": "done", "summary": "ok"}}', "done"),
-    (0, 'warning\n{"structured_output": {"status": "need_you", "summary": "conflict"}}', "need_you"),
-    (0, '{"is_error": true, "structured_output": {"status": "done", "summary": "ok"}}', "failed"),
-    (1, "not logged in", "failed"),
-    (0, '{"result": "no structured output"}', "failed"),
-])
-def test_bot_result(code, out, state):
-    assert bots.parse(code, out, "")[0] == state
+def test_watch_tells_behind_conflict_and_deleted(pushed, monkeypatch, tmp_path):
+    repo, side = pushed
+    monkeypatch.setattr(watch, "pull_request", lambda path: {})
+    assert watch.check(side) == ([], set()) and watch.check(repo) == ([], set())
+
+    (tmp_path / "repo" / "other").write_text("x")
+    commit(repo, "add", "other")
+    commit(repo, "commit", "-m", "other")
+    commit(repo, "push", "-q")
+    (found,), _ = watch.check(side)
+    assert watch.short(found) == "behind" and found["text"] == "1 commit behind origin/main"
+
+    (tmp_path / "repo" / "f").write_text("main\n")
+    commit(repo, "commit", "-am", "same line")
+    commit(repo, "push", "-q")
+    (found,), _ = watch.check(side)
+    assert watch.short(found) == "conflict" and "conflicts" in found["prompt"]
+    assert watch.check(side, off=["behind"]) == ([], set())
+
+    commit(repo, "push", "-q", "origin", "--delete", "side")
+    watch.fetch(side)
+    (found,), _ = watch.check(side)
+    assert found["kind"] == "merged" and found["prompt"] is None
 
 
-@pytest.mark.parametrize("status, left", [("done", 0), ("need_you", 1)])
-def test_bot_runs_in_every_worktree_and_stops_when_it_needs_you(app, monkeypatch, tmp_path, status, left):
-    main = str(tmp_path / "repo")
-    subprocess.run(["git", "init", "-q", main], check=True)
-    subprocess.run(["git", "-C", main, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q",
-                    "--allow-empty", "-m", "1"], check=True)
-    subprocess.run(["git", "-C", main, "worktree", "add", "-q", "-b", "x", str(tmp_path / "x")], check=True)
-    answer = '{"structured_output": {"status": "%s", "summary": "s"}}' % status
-    monkeypatch.setattr(bots, "argv", lambda task, session: [sys.executable, "-c", f"print({answer!r})"])
-    number = bots.add(cli_todo.repo_of(main), bot_fields(where="worktrees"), 0)
-    runner = Runner(app, lambda path: False)
+def test_watch_compares_with_the_branch_a_fork_works_on(pushed, monkeypatch, tmp_path):
+    repo, side = pushed
+    monkeypatch.setattr(watch, "pull_request", lambda path: {})
+    commit(repo, "switch", "-q", "-c", "custom")
+    (tmp_path / "repo" / "g").write_text("x")
+    commit(repo, "add", "g")
+    commit(repo, "commit", "-m", "on custom")
+    commit(repo, "push", "-q", "-u", "origin", "custom")
+    work = str(tmp_path / "work")
+    commit(repo, "worktree", "add", "-q", "--no-track", "-b", "work", work)
+    (tmp_path / "work" / "h").write_text("x")
+    commit(work, "add", "h")
+    commit(work, "commit", "-m", "work")
+    (tmp_path / "repo" / "g").write_text("y")
+    commit(repo, "commit", "-am", "more")
+    commit(repo, "push", "-q")
+    (found,), _ = watch.check(work)
+    assert found["text"] == "1 commit behind origin/custom"
 
-    def step():
-        runner.tick()
-        return not runner.running and not bots.due(bots.load(), time.time())
-
-    wait_for(app, step)
-    task, = bots.load()
-    assert task["id"] == number and task["state"] == status and len(task["queue"]) == left
-
-
-def test_bot_waits_for_a_busy_folder_and_an_interrupted_run_is_reported(app, tmp_path):
-    main = str(tmp_path / "repo")
-    subprocess.run(["git", "init", "-q", main], check=True)
-    number = bots.add(cli_todo.repo_of(main), bot_fields(), 0)
-    Runner(app, lambda path: True).tick()
-    task, = bots.load()
-    assert task["state"] == "" and len(task["queue"]) == 1
-    bots.update(number, state="running")
-    Runner(app, lambda path: False)
-    assert bots.load()[0]["state"] == "failed"
+    commit(work, "push", "-q", "-u", "origin", "work")
+    commit(repo, "merge", "-q", "--no-ff", "-m", "merge", "work")
+    commit(repo, "push", "-q")
+    (found,), _ = watch.check(work)
+    assert found["text"] == "Done with: merged into origin/custom"
 
 
-def test_bot_that_needs_you_is_marked_and_its_conversation_opens(app, monkeypatch, tmp_path):
-    started = []
+def test_watch_reads_the_pull_request(pushed, monkeypatch):
+    _, side = pushed
+    pr = {"number": 7, "state": "OPEN", "url": "https://github.com/o/r/pull/7", "author": {"login": "me"},
+          "headRefOid": "abc", "reviews": [], "comments": [{"author": {"login": "me"}, "createdAt": "2026-01-02"}],
+          "statusCheckRollup": [{"name": "test", "conclusion": "FAILURE"}, {"context": "lint", "state": "SUCCESS"}]}
+    inline = []
+    monkeypatch.setattr(watch, "pull_request", lambda path: pr)
+    monkeypatch.setattr(watch, "inline_comments", lambda path, url: inline)
+    (found,), _ = watch.check(side)  # the author's own comment is not news
+    assert found["key"] == "ci:abc" and found["text"] == "CI failed on #7: test"
 
-    class Fake(main_window.QWidget):
-        def __init__(self, cwd, argv):
-            super().__init__()
-            started.append(argv)
-            signal = SimpleNamespace(connect=lambda slot: None)
-            self.pty = SimpleNamespace(alt_key=signal, zoomed=signal, ended=signal, exited=False, pid=0)
+    inline.append({"user": {"login": "them"}, "created_at": "2026-01-03"})
+    events, _ = watch.check(side)
+    assert [e["key"] for e in events] == ["ci:abc", "review:2026-01-03"]
 
-        def dispose(self):
-            pass
+    monkeypatch.setattr(watch, "pull_request", lambda path: None)  # no gh, or no network
+    assert watch.check(side) == ([], {"ci", "review"})
 
-    monkeypatch.setattr(main_window, "Terminal", Fake)
-    Fake.font_choice = main_window.DEFAULT_FONT, 16
-    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
-    monkeypatch.setattr(sessions, "has_transcript", lambda session_id: True)
-    main = str(tmp_path / "repo")
-    subprocess.run(["git", "init", "-q", main], check=True)
-    window = main_window.Cockpit()
-    number = bots.add(cli_todo.repo_of(main), bot_fields(), 0)
-    bots.update(number, state="need_you", session="abc", cwd=main)
-    task, = bots.load()
 
-    window.open_run(task)  # the folder has no session: the conversation becomes one
-    assert started[-1][:3] == ["claude", "--resume", "abc"]
-    path, = window.sessions
-    assert "bot needs you" in window.list.item(1).text() and window.lower.tabText(1) == "Bots ●"
+def test_an_event_is_marked_handed_to_claude_and_dismissed(two, monkeypatch):
+    window, status = two
+    sent = []
+    monkeypatch.setattr(window, "send_command", sent.append)
+    status["/tmp/a"] = "busy"
+    window.current = "/tmp/a"
+    found = watch.event("ci", "abc", "CI failed on #7", "fix it")
+    window.on_watched({"/tmp/a": ([found], set())})
+    button, = [b for b, _ in window.event_bar.buttons]
+    assert window.list.item(1).text().endswith("CI failed") and not button.isEnabled()
 
-    window.open_run(task)  # it has one: a tab beside it
-    assert started[-1] == ["claude", "--resume", "abc"] and window.tabs[path].count() == 2
+    window.on_watched({"/tmp/a": ([], {"ci"})})  # could not be looked at: it stays
+    status["/tmp/a"] = "idle"
+    window.refresh()
+    button.click()
+    assert sent == ["fix it"] and not window.event_bar.buttons and "CI failed" not in window.list.item(1).text()
 
-    window.bots.resume()
-    assert "bot needs you" not in window.list.item(1).text() and window.lower.tabText(1) == "Bots"
+    window.on_watched({"/tmp/a": ([found], set())})  # the same failure stays dismissed
+    assert not window.event_bar.buttons
+    newer = watch.event("ci", "def", "CI failed on #7", "fix it")
+    window.on_watched({"/tmp/a": ([newer], set())})
+    assert len(window.event_bar.buttons) == 1
+    window.set_watched("/tmp/a", "ci", False)
+    assert not window.event_bar.buttons
 
 
 @pytest.fixture
