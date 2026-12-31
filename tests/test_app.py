@@ -1192,6 +1192,19 @@ def test_remove_finished_leaves_out_a_session_with_a_running_command(runnable, m
     assert runnable.main not in window.sessions and not window.run_active(runnable.main)
 
 
+def test_alt_a_goes_back_and_forth(runnable):
+    window = runnable.window
+    window.select(runnable.main)
+    window.select(runnable.tree)
+    window.last_session()
+    assert window.current == runnable.main
+    window.last_session()
+    assert window.current == runnable.tree
+    window.show_session(None)
+    window.last_session()
+    assert window.current == runnable.tree
+
+
 def test_stopping_the_tree_ends_what_the_command_started(tmp_path):
     """The child ignores the terminal: it writes to a file for as long as it lives."""
     beat = tmp_path / "beat"

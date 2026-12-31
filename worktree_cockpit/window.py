@@ -69,6 +69,7 @@ class Cockpit(QMainWindow):
         self.run_chosen = json.loads(self.settings.value("run_chosen", "{}"))
         self.since = {}  # worktree -> (status of its Claude, when it was first seen)
         self.current = None
+        self.last = self.previous = None  # the session shown last, and the one before it
         self.follower = Background(self)
         self.followed = 0  # follow() calls that did not wait: what was asked for before the last one is out of date
         self.mains = {}  # checkout -> name of its repository, which does not change
@@ -229,7 +230,7 @@ class Cockpit(QMainWindow):
         self.tab_keys = [QShortcut(QKeySequence(key), self, enabled=False, activated=lambda step=step: self.step_tab(step))
                          for key, step in (("Alt+Left", -1), ("Alt+Right", 1))]
         for key, action in (("Alt+Up", lambda: self.step_session(-1)), ("Alt+Down", lambda: self.step_session(1)),
-                            ("Alt+J", self.next_waiting)):
+                            ("Alt+J", self.next_waiting), ("Alt+A", self.last_session)):
             QShortcut(QKeySequence(key), self, activated=action)
 
     # ------------------------------------------------------------ settings
@@ -616,6 +617,14 @@ class Cockpit(QMainWindow):
             ahead = [i for i in rows[::step] if (i - row) * step > 0]
             self.select(self.list.item((ahead or rows[::step])[0]).data(Qt.UserRole))
 
+    def last_session(self):
+        """Back to the session shown before this one; again returns."""
+        path = self.previous if self.current == self.last else self.last  # nothing on screen: the last one
+        if path == ASK or path in self.sessions:
+            self.select(path)
+        else:
+            self.statusBar().showMessage("No session to go back to", 3000)
+
     def next_waiting(self):
         count, row = self.list.count(), self.list.currentRow() if self.current else -1
         for i in range(1, count + 1):
@@ -673,6 +682,8 @@ class Cockpit(QMainWindow):
         """The one place that switches: terminal, header and git pane always change together.
         The side chat has no git pane."""
         self.current = path
+        if path and path != self.last:
+            self.previous, self.last = self.last, path
         session = self.sessions.get(path)
         for button in (self.shell_button, self.run_button):
             button.setEnabled(bool(session) and os.path.isdir(path))

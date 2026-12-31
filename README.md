@@ -72,7 +72,8 @@ cd cockpit
   stop-loss orders then no longer trigger, so Cockpit asks first while the command is running.
 - Closing the app stops Claude. Picking the session again resumes the conversation, and the app opens on the session
   you were on last. **Restart** in the toolbar does both, to pick up a new version of the app.
-- Alt+Up / Down switch sessions, Alt+Left / Right switch tabs, Alt+J jumps to the next session that needs you.
+- Alt+Up / Down switch sessions, Alt+Left / Right switch tabs, Alt+J jumps to the next session that needs you,
+  Alt+A goes back to the session you were on before.
 - Ctrl+Shift+C / V copy and paste.
 - Errors are logged to `~/.local/state/worktree_cockpit/cockpit.log`.
 
