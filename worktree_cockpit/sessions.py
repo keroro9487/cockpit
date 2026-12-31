@@ -132,6 +132,93 @@ def last_prompt(session_id):
     return prompt
 
 
+class TaskList:
+    """The task list Claude keeps in a conversation, followed through its transcript. The list may have been made
+    long ago, so the first read is of the whole file, and each later one of what has been added since."""
+
+    NAMES = tuple(f'"name":"{name}"'.encode() for name in ("TaskCreate", "TaskUpdate", "TodoWrite"))
+
+    def __init__(self, path):
+        self.path = path
+        self.reset()
+
+    def reset(self):
+        self.offset = 0
+        self.calls = {}  # id of a call without a result yet -> (tool, input)
+        self.tasks = {}  # task id -> {"status", "subject", "activeForm"}
+
+    def read(self):
+        try:
+            size = os.path.getsize(self.path)
+            if size == self.offset:
+                return
+            if size < self.offset:  # rewritten
+                self.reset()
+            with open(self.path, "rb") as f:
+                f.seek(self.offset)
+                for line in f:
+                    if not line.endswith(b"\n"):  # still being written
+                        break
+                    self.offset += len(line)
+                    # parsing every line would take seconds in a long conversation
+                    if any(name in line for name in self.NAMES) or self.calls and b'"tool_result"' in line:
+                        self.take(line)
+        except OSError:
+            pass
+
+    def take(self, line):
+        try:
+            row = json.loads(line)
+        except ValueError:
+            return
+        if row.get("type") not in ("assistant", "user") or row.get("isSidechain"):  # a subagent has its own list
+            return
+        content = row.get("message", {}).get("content")
+        for part in content if isinstance(content, list) else ():
+            if part.get("type") == "tool_use" and part.get("name") in ("TaskCreate", "TaskUpdate", "TodoWrite"):
+                self.calls[part["id"]] = part["name"], part["input"]
+            elif part.get("type") == "tool_result" and part.get("tool_use_id") in self.calls:
+                tool, given = self.calls.pop(part["tool_use_id"])
+                result = row.get("toolUseResult")
+                if not part.get("is_error") and isinstance(result, dict):
+                    self.apply(tool, given, result)
+
+    def apply(self, tool, given, result):
+        if tool == "TodoWrite":  # gives the whole list each time
+            self.tasks = {i: {**todo, "subject": todo.get("content", "")} for i, todo in enumerate(given.get("todos", []))}
+        elif tool == "TaskCreate":
+            if all(task["status"] == "completed" for task in self.tasks.values()):
+                self.tasks = {}  # the next piece of work
+            self.tasks[result.get("task", {}).get("id")] = {**given, "status": "pending"}
+        elif given.get("status") == "deleted":
+            self.tasks.pop(given.get("taskId"), None)
+        elif given.get("taskId") in self.tasks:
+            self.tasks[given["taskId"]].update(given)
+
+    def label(self):
+        """"2/5 Running the tests": how many are done, and the one in progress if there is one. "" without a list."""
+        if not self.tasks:
+            return ""
+        tasks = self.tasks.values()
+        done = sum(task.get("status") == "completed" for task in tasks)
+        step = next((task.get("activeForm") or task["subject"] for task in tasks if task.get("status") == "in_progress"), "")
+        return " ".join(f"{done}/{len(tasks)} {step}".split())
+
+
+_task_lists = {}  # session id -> TaskList
+
+
+def task_progress(session_id):
+    """How far Claude is with its task list in that conversation, "" if it keeps none."""
+    if session_id not in _task_lists:
+        path = next(iter(glob.glob(os.path.expanduser(f"~/.claude/projects/*/{session_id}.jsonl"))), "")
+        if not path:
+            return ""
+        _task_lists[session_id] = TaskList(path)
+    _task_lists[session_id].read()
+    return _task_lists[session_id].label()
+
+
 def handoff_path(worktree):
     """The worktree's handoff note: with the app's state, so that it is never committed."""
     key = os.path.normcase(os.path.realpath(worktree))

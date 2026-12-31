@@ -9,7 +9,9 @@ from worktree_cockpit.widgets import theme
 
 class SessionDelegate(QStyledItemDelegate):
     """Draws an item whose text is "name\\nlast prompt or folder · state", whose foreground is the state's color and whose
-    Qt.UserRole is the worktree."""
+    Qt.UserRole is the worktree. PROGRESS, if not empty, goes to the right of the name."""
+
+    PROGRESS = Qt.UserRole + 1
 
     def sizeHint(self, option, index):
         return QSize(0, 2 * QFontMetrics(option.font).height() + 22)
@@ -46,9 +48,14 @@ class SessionDelegate(QStyledItemDelegate):
         bold.setBold(True)
         painter.setFont(bold)
         painter.setPen(QColor(theme.current.strong if selected else theme.current.text))
-        painter.drawText(top, Qt.AlignVCenter, QFontMetrics(bold).elidedText(name, Qt.ElideRight, top.width()))
-
         metrics = QFontMetrics(option.font)
+        progress = metrics.elidedText(index.data(self.PROGRESS) or "", Qt.ElideRight, top.width() // 2)
+        room = top.width() - (metrics.horizontalAdvance(progress) + 8 if progress else 0)
+        painter.drawText(top, Qt.AlignVCenter, QFontMetrics(bold).elidedText(name, Qt.ElideRight, room))
+        painter.setFont(option.font)
+        painter.setPen(QColor(theme.current.muted))
+        painter.drawText(top, Qt.AlignVCenter | Qt.AlignRight, progress)
+
         state = metrics.elidedText(f"● {state}", Qt.ElideRight, bottom.width() * 2 // 3)
         painter.setFont(option.font)
         painter.setPen(color)

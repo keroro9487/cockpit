@@ -38,6 +38,8 @@ cd cockpit
 - **New Session**: the **+** above the session list asks for a repository and a branch. With a branch, Claude runs in a worktree of its own,
   `<worktree folder>/<project>/<branch>`; the app asks for the folder the first time. With the branch left empty, it runs in the repository folder.
   A worktree has one session: where there is one already, the button reads **Go to Session**.
+- **Task progress**: when Claude keeps a task list, its session's card shows how many tasks are done and the current one,
+  such as `2/5 Running the tests`. It is read from the transcript; Claude is not asked to keep a list.
 - **Unfinished work** (the hourglass above the list) lists the uncommitted and unpushed work of every repository used here, also
   what no session shows. It looks when you open it. **Show** opens a worktree in the git pane without
   starting Claude. Repositories never used in the app are not looked at, nor are stashes.

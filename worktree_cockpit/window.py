@@ -22,7 +22,7 @@ from worktree_cockpit.git.pane import DiffView, GitPanel
 from worktree_cockpit.runner import Runner
 from worktree_cockpit.sessions import (ASK_DIR, COMMIT_PROMPT, COMMIT_TOOLS, RESTORE_PROMPT, SAVE_PROMPT, age_label,
                       branch_of, checkout_for, checkout_of, claude_argv, current_name, handoff_path, has_transcript, last_prompt,
-                      only_shell_running, session_color,
+                      only_shell_running, session_color, task_progress,
                       run_argv, shell_argv, status_label, worktree_command)
 from worktree_cockpit.terminal.terminal import DEFAULT_FONT, Terminal
 from worktree_cockpit.widgets import theme
@@ -467,6 +467,10 @@ class Cockpit(QMainWindow):
             item.setText(f"{name}\n{prompt.replace(' · ', ' ') or folder} · {text}")
             item.setToolTip(f"{path}\n{prompt[:300]}" if prompt else path)
             item.setForeground(QColor(color))
+            progress = task_progress(session["id"] if session else self.ask_id)
+            item.setData(SessionDelegate.PROGRESS, progress)
+            if progress:
+                item.setToolTip(f"{item.toolTip()}\nTasks: {progress}")
         self.apply_filter()  # names and states change
         self.update_new_button()
         self.update_command_buttons()
