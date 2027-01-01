@@ -1351,6 +1351,8 @@ def test_manage_window_holds_one_repository_and_applies_at_once(runnable, monkey
     assert window.watch_off[repo] == ["ci"]
     dialog.on.setChecked(False)
     assert window.watch_off[repo] == list(watch.KINDS) and not dialog.kinds["behind"].isEnabled()
-    assert {r["state"] for r in window.watch_results() if r["data"][0] == "session"} == {"off"}
+    window.watched = dict.fromkeys(window.sessions, time.time())  # from when it was on
+    window.watch()
+    assert {(r["state"], r["when"]) for r in window.watch_results() if r["data"][0] == "session"} == {("off", "")}
     dialog.on.setChecked(True)
     assert window.watch_off[repo] == [] and dialog.kinds["ci"].isChecked()

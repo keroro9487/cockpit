@@ -348,10 +348,15 @@ class Cockpit(QMainWindow):
         return self.off_of(self.repo_key(path))
 
     def watch(self):
+        off = {path: self.off(path) for path in self.sessions}
+        on = [path for path in off if not set(watch.KINDS) <= set(off[path])]
+        for path in set(off) - set(on):  # turned off: not looked at, and nothing is kept from when it was
+            for kept in (self.events, self.unknown, self.watched, self.skipped):
+                kept.pop(path, None)
         if self.watcher.busy:
             return
         now = time.monotonic()
-        wanted = [(path, self.repo_key(path), self.off(path)) for path in self.sessions
+        wanted = [(path, self.repo_key(path), off[path]) for path in on
                   if now >= self.watch_due.get(self.repo_key(path), 0)]
         if not wanted:
             return
@@ -361,9 +366,6 @@ class Cockpit(QMainWindow):
         def look():
             fetched, found, skipped = set(), {}, {}
             for path, repo, off in wanted:
-                if set(watch.KINDS) <= set(off):  # turned off: not even fetched
-                    found[path] = [], set()
-                    continue
                 if repo not in fetched and os.path.isdir(path):
                     fetched.add(repo)  # the worktrees of a repository share what is fetched
                     watch.fetch(path)
