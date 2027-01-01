@@ -1,9 +1,10 @@
-# Tests, builds and releases every push to main. The version is major.minor from pyproject.toml and the run's number.
+# Tests every pull request; tests, builds and releases every push to main. The version is major.minor from pyproject.toml and the run's number.
 name: Release
 
 on:
   push:
     branches: [main]
+  pull_request:
 
 permissions:
   contents: read
@@ -27,6 +28,7 @@ jobs:
       - run: uv run --with pytest pytest
 
   release:
+    if: github.event_name == 'push'
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 10
