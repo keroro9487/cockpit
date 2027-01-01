@@ -1319,6 +1319,24 @@ def test_watch_tab_shows_only_the_problems_of_the_repository_on_screen(runnable)
     assert window.current == runnable.tree
 
 
+def test_notices_are_shown_until_seen_and_only_the_newest_kept(runnable, monkeypatch):
+    window = runnable.window
+    opened = []
+    monkeypatch.setattr(main_window.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
+    number = routines.add(cli_todo.repo_of(runnable.main), routine_fields(), 0)
+    routines.add_notices(number, "".join(f"NOTICE: v{i} http://x/{i}\n" for i in range(7)) + "plain\n")
+    assert [n["text"][:2] for n in routines.find(number)["notices"]] == ["v0", "v1", "v2", "v3", "v4"]
+    window.select(runnable.main)
+    window.refresh()
+    rows, _ = window.watch_panel.shown
+    assert len(rows) == 5 and not any(row[4] for row in rows) and window.lower.tabText(1) == "Watch (5)"
+    window.open_row(rows[0][0])
+    assert opened == ["http://x/0"] and len(window.watch_panel.shown[0]) == 4
+    routines.add_notices(number, "NOTICE: v0 http://x/0")  # seen, and still kept: no news again
+    window.refresh()
+    assert len(window.watch_panel.shown[0]) == 4
+
+
 def test_default_branch_reads_as_not_checked_not_as_ok(runnable):
     window = runnable.window
     subprocess.run(["git", "-C", runnable.main, "update-ref", "refs/remotes/origin/main", "HEAD"], check=True)

@@ -4,7 +4,8 @@ A routine is a dict. What the user sets: "id", "repo" (as cli.todo.repo_of() nam
 "claude"), "body" (the command line or the prompt), "minutes" (every so many) or "at" (daily, "HH:MM"), "where"
 ("main" checkout or all "worktrees"), "tools" (claude only: allowed without asking) and "enabled". What the app keeps:
 "next" (when it is due), "now" (asked to run), "queue" (folders still to run in) and "results": folder ->
-{"state": "running", "ok", "need_you", "failed" or "" once seen; "summary", "ran", "session"}."""
+{"state": "running", "ok", "need_you", "failed" or "" once seen; "summary", "ran", "session"}, and "notices": what
+a command has reported in a line "NOTICE: …" of its output, newest first, {"text", "time", "seen"} each."""
 import datetime
 import json
 import os
@@ -23,6 +24,8 @@ from worktree_cockpit.sessions import run_argv
 from worktree_cockpit.watch import QUIET
 
 BAD = ("need_you", "failed")
+NOTICE = "NOTICE: "  # news, which is no trouble: not an exit code, as a script that does not even start has one
+NOTICES = 5  # kept per routine
 TIMEOUT = 30 * 60  # seconds; a run that hangs would keep its routine from ever running again
 # nothing here changes the work: fetch only moves the remote-tracking branches
 DEFAULT_TOOLS = "Read,Grep,Glob,Bash(git status:*),Bash(git log:*),Bash(git diff:*),Bash(git fetch:*)"
@@ -97,6 +100,28 @@ def seen(number):
             if result["state"] in BAD:
                 result["state"] = ""
         update(number, results=routine["results"])
+
+
+def add_notices(number, output):
+    """Keep what the output reports as news. A text that is still kept is no news again."""
+    routine = find(number)
+    if not routine:
+        return
+    old = routine.get("notices", [])
+    known, new = {n["text"] for n in old}, []
+    for line in output.splitlines():
+        text = line[len(NOTICE):].strip() if line.startswith(NOTICE) else ""
+        if text and text not in known:
+            known.add(text)
+            new.append({"text": text, "time": time.time(), "seen": False})
+    if new:
+        update(number, notices=(new + old)[:NOTICES])
+
+
+def see_notice(number, text):
+    routine = find(number)
+    if routine:
+        update(number, notices=[{**n, "seen": n["seen"] or n["text"] == text} for n in routine.get("notices", [])])
 
 
 def next_run(routine, now):
@@ -204,7 +229,10 @@ class Runner:
                 out.seek(0)
                 routine = find(number)
                 if routine:
-                    self.finish(number, folder, *parse(routine["kind"], code, decode(out.read())))
+                    output = decode(out.read())
+                    if routine["kind"] == "command":
+                        add_notices(number, output)
+                    self.finish(number, folder, *parse(routine["kind"], code, output))
                 else:
                     self.running.pop(number)[1].close()
             changed = True

@@ -31,6 +31,7 @@ new terminal.
   need the [GitHub CLI](https://cli.github.com), signed in.
 - **Routines** (same place): your own shell command or headless Claude prompt, on a schedule, while the app is open.
   A Claude routine only reads unless you allow more.
+  A command's output line `NOTICE: …` shows as news in the Watch tab; the newest five are kept.
 - **Run** starts a repository's saved commands, each in its own tab. **Closing the app, tab or session stops them**;
   for a trading app, its stop-loss orders then no longer trigger, so the app asks first.
 - **Task progress** on the session cards: turn on **Task list** in the settings (costs some tokens).

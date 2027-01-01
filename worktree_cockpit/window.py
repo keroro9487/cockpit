@@ -3,14 +3,15 @@ import ctypes
 import glob
 import json
 import os
+import re
 import shutil
 import signal
 import sys
 import time
 import uuid
 
-from PySide6.QtCore import QEvent, QProcess, QSettings, QSize, Qt, QTimer
-from PySide6.QtGui import QAction, QColor, QFontInfo, QKeySequence, QShortcut
+from PySide6.QtCore import QEvent, QProcess, QSettings, QSize, Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QColor, QDesktopServices, QFontInfo, QKeySequence, QShortcut
 from PySide6.QtQuickWidgets import QQuickWidget
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter,
@@ -99,6 +100,7 @@ class Cockpit(QMainWindow):
         self.unknown = {}  # session's worktree -> the kinds that could not be looked at then
         self.skipped = {}  # session's worktree -> why there was nothing to look at, as watch.not_checked() says it
         self.bad = set()  # (routine, folder) whose result needs the user
+        self.noticed = set()  # (routine, text) of the news not seen yet
         self.runner = routines.Runner(self.busy_in)
         self.manage = None  # the Manage window of the Watch tab, while it is open
         for stale in glob.glob(os.path.join(cli_new.REQUESTS, "*.json")):  # sent while the app was closed
@@ -483,6 +485,11 @@ class Cockpit(QMainWindow):
                               "where": path and self.sessions[path]["name"].partition(":")[2]
                               or os.path.basename(folder),
                               "tip": f"{folder}\n{(result.get('summary') or '')[-1000:]}"})
+            for notice in routine.get("notices", []):
+                found.append({"data": ("notice", routine["id"], notice["text"]), "repo": routine["repo"],
+                              "state": "seen" if notice["seen"] else "new", "what": notice["text"], "bad": False,
+                              "when": time.strftime("%H:%M", time.localtime(notice["time"])),
+                              "where": routine["name"], "tip": notice["text"]})
         return found
 
     def update_watch_panel(self):
@@ -494,6 +501,10 @@ class Cockpit(QMainWindow):
         if bad - self.bad:
             QApplication.alert(self)
         self.bad = bad | (self.bad & running)  # one that fails again and again is news once
+        noticed = {(r["id"], n["text"]) for r in found for n in r.get("notices", []) if not n["seen"]}
+        if noticed - self.noticed:
+            QApplication.alert(self)
+        self.noticed = noticed
 
         repo = self.repo_key(self.current) if self.current in self.sessions else ""
         results = self.watch_results()
@@ -502,14 +513,17 @@ class Cockpit(QMainWindow):
         for r in problems:
             if r["repo"] == repo:
                 what = f"{r['what']} {r['state']}" if r["data"][0] == "result" else r["what"]
-                rows.append((r["data"], what, " · ".join(filter(None, (r["where"], r["when"]))), r["tip"]))
+                rows.append((r["data"], what, " · ".join(filter(None, (r["where"], r["when"]))), r["tip"], True))
+        elsewhere = len(problems) - len(rows)
+        rows += [(r["data"], r["what"], f"{r['where']} · {r['when']}", r["tip"], False)
+                 for r in results if r["repo"] == repo and r["data"][0] == "notice" and r["state"] == "new"]
         foot = []
         here = [r["state"] for r in results if r["repo"] == repo and not r["bad"]]
         if ok := here.count("ok"):
             foot.append(f"{ok} ok")
         if skipped := sum(state.startswith("not checked") for state in here):
             foot.append(f"{skipped} not checked")
-        if elsewhere := len(problems) - len(rows):
+        if elsewhere:
             foot.append(f"{elsewhere} in other repositories")
         if self.runner.running:
             foot.append(f"{len(self.runner.running)} running")
@@ -561,10 +575,20 @@ class Cockpit(QMainWindow):
             if self.manage:
                 self.manage.accept()
             self.select(data[1])
+        elif data[0] == "notice":
+            if link := re.search(r"https?://\S+", data[2]):
+                QDesktopServices.openUrl(QUrl(link[0]))
+            self.see_notice(*data[1:])
         else:
             self.show_result(data[1], data[2], parent)
 
+    def see_notice(self, number, text):
+        routines.see_notice(number, text)
+        self.refresh()
+
     def row_menu(self, data, menu):
+        if data[0] == "notice":
+            menu.addAction("Mark as seen", lambda: self.see_notice(*data[1:]))
         if data[0] != "result":
             return
         number = data[1]

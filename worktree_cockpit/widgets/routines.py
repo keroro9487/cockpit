@@ -97,7 +97,8 @@ class RoutineDialog(QDialog):
         self.note.setText(
             "Nobody is asked during a run: a tool that is neither listed here nor allowed by your Claude settings is "
             "denied. The default only reads. Once it needs you, it waits until you have seen to it." if claude else
-            "A line for the shell (PowerShell on Windows). An exit code other than 0 means that it needs you.")
+            "A line for the shell (PowerShell on Windows). An exit code other than 0 means that it needs you. A line "
+            f"of output that starts with “{routines.NOTICE.strip()}” is shown as news.")
         if self.new:  # the schedule that suits the type, until the user has chosen
             minutes = DEFAULT_MINUTES[kind]
             self.unit.setCurrentIndex(1 if minutes % 60 == 0 else 0)
@@ -158,17 +159,17 @@ class WatchPanel(QWidget):
         lay.addWidget(self.foot)
 
     def show_problems(self, rows, foot):
-        """rows: (data, what is wrong, where, tooltip) each."""
+        """rows: (data, what is wrong or new, where, tooltip, whether it is wrong) each."""
         if (rows, foot) == self.shown:  # not anew at each poll: the selection and scroll would be lost
             return
         self.shown = rows, foot
         self.foot.setText(foot)
         self.list.clear()
-        for data, what, where, tip in rows:
-            item = QListWidgetItem(f"✖ {what}\n     {where}", self.list)
+        for data, what, where, tip, bad in rows:
+            item = QListWidgetItem(f"{'✖' if bad else '●'} {what}\n     {where}", self.list)
             item.setData(Qt.UserRole, data)
             item.setToolTip(tip)
-            item.setForeground(QColor(theme.current.red))
+            item.setForeground(QColor(theme.current.red if bad else theme.current.text))
 
     def menu(self, pos):
         item = self.list.itemAt(pos)
