@@ -14,9 +14,9 @@ from PySide6.QtGui import QAction, QColor, QFontInfo, QKeySequence, QShortcut
 from PySide6.QtQuickWidgets import QQuickWidget
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter,
-                               QStackedWidget, QTabBar, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget)
+                               QStackedWidget, QTabBar, QTabWidget, QTextEdit, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
-from worktree_cockpit import crash, watch
+from worktree_cockpit import crash, routines, watch
 from worktree_cockpit.cli import new as cli_new
 from worktree_cockpit.cli import todo as cli_todo
 from worktree_cockpit.git.ops import (delete_worktree, linked_worktree, main_checkout,
@@ -36,12 +36,13 @@ from worktree_cockpit.widgets.events import EventBar
 from worktree_cockpit.widgets.icons import (app_icon, clear_icon, commit_icon, compact_icon, plus_icon,
                                             restart_icon, run_icon, settings_icon,
                                             terminal_icon, unfinished_icon)
+from worktree_cockpit.widgets.routines import ChecksDialog, RoutineDialog, WatchPanel, routine_rows
 from worktree_cockpit.widgets.session_form import SessionForm
 from worktree_cockpit.widgets.tasks import TaskStrip
 from worktree_cockpit.widgets.todo import TodoPanel
 
 POLL_MS = 2000
-WATCH_S = 300  # how often the worktrees are looked at for events: it fetches, and asks GitHub
+WATCH_MINUTES = 5  # unless set: how often the worktrees are looked at for events: it fetches, and asks GitHub
 ASK = "ask"  # the key of the side chat's row, where a session's is its worktree (an absolute path)
 
 
@@ -90,6 +91,10 @@ class Cockpit(QMainWindow):
         self.watcher = Background(self)
         self.deleter = Background(self)  # deletes the worktrees of removed sessions
         self.watch_due = 0  # time.monotonic() of the next look
+        self.watched = None  # time.time() of the last one
+        self.unknown = {}  # session's worktree -> the kinds that could not be looked at then
+        self.bad = set()  # (routine, folder) whose result needs the user
+        self.runner = routines.Runner(self.busy_in)
         for stale in glob.glob(os.path.join(cli_new.REQUESTS, "*.json")):  # sent while the app was closed
             os.remove(stale)
 
@@ -137,7 +142,15 @@ class Cockpit(QMainWindow):
         self.repo_keys = {}  # session's worktree -> its repository, as the to-do list names it
         column = QSplitter(Qt.Vertical)
         column.addWidget(left)
-        column.addWidget(self.todos)
+        self.watch_panel = WatchPanel()
+        self.watch_panel.add.connect(lambda: self.edit_routine(None))
+        self.watch_panel.check_now.connect(self.check_now)
+        self.watch_panel.activated.connect(self.open_row)
+        self.watch_panel.menu_asked.connect(self.row_menu)
+        self.lower = QTabWidget()
+        self.lower.addTab(self.todos, "To do")
+        self.lower.addTab(self.watch_panel, "Watch")
+        column.addWidget(self.lower)
         column.setSizes([650, 350])
 
         self.header = Header("Pick a session, or start a new one")
@@ -293,8 +306,12 @@ class Cockpit(QMainWindow):
             self.lister.start("claude", ["agents", "--json"])
         self.take_request()
         self.todos.load()  # a Claude may have changed it
-        if time.monotonic() >= self.watch_due:
+        if self.watch_on() and time.monotonic() >= self.watch_due:
             self.watch()
+        if self.runner.tick():
+            self.refresh()
+        else:
+            self.update_watch_panel()  # the times it shows move on
 
     # ------------------------------------------------------------ events
 
@@ -309,7 +326,7 @@ class Cockpit(QMainWindow):
     def watch(self):
         if self.watcher.busy:
             return
-        self.watch_due = time.monotonic() + WATCH_S
+        self.watch_due = time.monotonic() + 60 * self.watch_minutes()
         wanted = [(path, self.repo_key(path), self.off(path)) for path in self.sessions]
 
         def look():
@@ -325,6 +342,7 @@ class Cockpit(QMainWindow):
 
     def on_watched(self, found):
         news = False
+        self.watched = time.time()
         for path, (events, unknown) in found.items():
             if path not in self.sessions:
                 continue
@@ -332,6 +350,7 @@ class Cockpit(QMainWindow):
             # what could not be looked at this time stays as it was
             events = events + [e for e in before if e["kind"] in unknown]
             self.events[path] = events
+            self.unknown[path] = unknown
             keys = {e["key"] for e in events}
             gone = [k for k in self.dismissed.get(path, []) if k not in keys and k.partition(":")[0] not in unknown]
             if gone:  # it has cleared, so the next time is news again
@@ -377,6 +396,189 @@ class Cockpit(QMainWindow):
         self.settings.setValue("watch_off", json.dumps(self.watch_off))
         self.watch_due = 0
         self.refresh()
+
+    # ------------------------------------------------------------ routines and the Watch tab
+
+    def watch_on(self):
+        return self.settings.value("watch_on", True, type=bool)
+
+    def watch_minutes(self):
+        return int(self.settings.value("watch_minutes", WATCH_MINUTES))
+
+    def busy_in(self, path):
+        """Whether a Claude is at work in that folder, so that a Claude routine had better wait."""
+        wanted = os.path.normcase(os.path.realpath(path))
+        return any(e.get("status") in ("busy", "waiting") and e.get("cwd")
+                   and os.path.normcase(os.path.realpath(e["cwd"])) == wanted for e in self.others)
+
+    def update_watch_panel(self):
+        found = routines.load()
+        bad = {(r["id"], folder) for r in found for folder, result in r["results"].items()
+               if result["state"] in routines.BAD}
+        running = {(r["id"], folder) for r in found for folder, result in r["results"].items()
+                   if result["state"] == "running"}
+        if bad - self.bad:
+            QApplication.alert(self)
+        self.bad = bad | (self.bad & running)  # one that fails again and again is news once
+        self.lower.setTabText(1, "Watch ●" if bad else "Watch")
+
+        sessions = []
+        for path, session in self.sessions.items():
+            events, unknown = self.shown_events(path), self.unknown.get(path)
+            if events:
+                text, color = "; ".join(e["text"] for e in events), theme.current.red
+            elif unknown:
+                kinds = ", ".join(watch.KINDS[k] for k in watch.KINDS if k in unknown)
+                text, color = f"could not check: {kinds} (is gh signed in?)", theme.current.red
+            else:
+                text, color = ("ok" if path in self.events else "not checked yet"), theme.current.muted
+            sessions.append((("session", path), f"{session['name']}: {text}", path, color, []))
+        if self.watch_on():
+            last = time.strftime(" · last %H:%M", time.localtime(self.watched)) if self.watched else ""
+            title = f"Built-in checks · every {self.watch_minutes()}m{last}"
+        else:
+            title = "Built-in checks · off"
+        checks = (("checks",), title, "Double-click to set up", theme.current.text, sessions)
+        self.watch_panel.show_rows([checks, *routine_rows(found, self.runner.running, time.time())])
+
+    def check_now(self):
+        self.watch()
+        self.statusBar().showMessage("Checking the sessions' worktrees", 3000)
+
+    def open_row(self, data):
+        """A row of the Watch tab was double-clicked."""
+        if data[0] == "checks":
+            self.edit_checks()
+        elif data[0] == "session":
+            self.select(data[1])
+        elif data[0] == "routine":
+            self.edit_routine(data[1])
+        else:
+            self.show_result(data[1], data[2])
+
+    def row_menu(self, data, menu):
+        if data[0] == "checks":
+            menu.addAction("Settings…", self.edit_checks)
+            menu.addAction("Check now", self.check_now)
+        if data[0] not in ("routine", "result"):
+            return
+        number = data[1]
+        routine = routines.find(number)
+        if not routine:
+            return
+        if data[0] == "result":
+            menu.addAction("Result…", lambda: self.show_result(number, data[2]))
+        running = number in self.runner.running
+        menu.addAction("Run now", lambda: self.run_now(number)).setEnabled(not running)
+        if running:
+            menu.addAction("Stop", lambda: (self.runner.stop(number), self.refresh()))
+        if any(r["state"] in routines.BAD for r in routine["results"].values()):
+            menu.addAction("Mark as seen", lambda: (routines.seen(number), self.refresh()))
+        menu.addAction("Edit…", lambda: self.edit_routine(number))
+        menu.addAction("Delete…", lambda: self.delete_routine(number))
+
+    def edit_checks(self):
+        repo = self.repo_key(self.current) if self.current in self.sessions else ""
+        dialog = ChecksDialog(self, self.watch_on(), self.watch_minutes(), os.path.basename(repo), watch.KINDS,
+                              self.watch_off.get(repo, []))
+        if dialog.exec() != QDialog.Accepted:
+            return
+        self.settings.setValue("watch_on", dialog.enabled.isChecked())
+        self.settings.setValue("watch_minutes", dialog.minutes.value())
+        if repo:
+            self.watch_off[repo] = [kind for kind, box in dialog.kinds.items() if not box.isChecked()]
+            self.settings.setValue("watch_off", json.dumps(self.watch_off))
+        self.watch_due = 0
+        self.refresh()
+
+    def routine_repos(self):
+        """(name, repository as a routine stores it) of those used here."""
+        return [(os.path.basename(repo), cli_todo.repo_of(repo)) for repo in self.repos()]
+
+    def edit_routine(self, number):
+        routine = routines.find(number) if number else None
+        repo = self.repo_key(self.current) if self.current in self.sessions else ""
+        repos = self.routine_repos()
+        if not repos and not routine:
+            QMessageBox.information(self, "Watch", "Start a session first: a routine belongs to its repository.")
+            return
+        dialog = RoutineDialog(self, repos, repo, routine)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        fields = dialog.fields()
+        if routine:
+            self.runner.stop(number)
+            # what the old one found says nothing about the new one
+            routines.update(number, next=routines.next_run(fields, time.time()), queue=[], results={}, **fields)
+        else:
+            routines.add(dialog.repo.currentData(), fields, time.time())
+        self.refresh()
+
+    def run_now(self, number):
+        routines.seen(number)
+        routines.update(number, now=True, queue=[])
+        self.runner.tick()
+        self.refresh()
+
+    def delete_routine(self, number):
+        routine = routines.find(number)
+        if not routine or QMessageBox.question(
+                self, "Watch", f"Delete the routine “{routine['name']}”?") != QMessageBox.Yes:
+            return
+        self.runner.stop(number)
+        routines.remove(number)
+        self.refresh()
+
+    def show_result(self, number, folder):
+        routine = routines.find(number)
+        result = routine and routine["results"].get(folder)
+        if not result:
+            return
+        box = QDialog(self, windowTitle=f"Routine · {routine['name']}")
+        box.resize(640, 360)
+        text = QTextEdit(readOnly=True)
+        text.setPlainText(f"{folder}\n\n{result.get('summary') or result['state']}")
+        conversation = QPushButton("Open conversation", clicked=lambda: box.done(2))
+        conversation.setVisible(bool(result.get("session")) and result["state"] != "running")
+        seen = QPushButton("Mark as seen", clicked=box.accept)
+        seen.setVisible(result["state"] in routines.BAD)
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        for button in (conversation, seen, QPushButton("Close", clicked=box.reject)):
+            buttons.addWidget(button)
+        lay = QVBoxLayout(box)
+        lay.addWidget(text)
+        lay.addLayout(buttons)
+        answer = box.exec()
+        if answer == 2:
+            self.open_run(routine["name"], folder, result["session"])
+        elif answer == QDialog.Accepted:
+            routines.seen(number)
+            self.refresh()
+
+    def open_run(self, name, folder, conversation):
+        """Resume a routine's conversation: in a tab of its folder's session, or as that session if there is none."""
+        if not os.path.isdir(folder):
+            QMessageBox.warning(self, "Routine", f"The folder is gone:\n{folder}")
+            return
+        path = self.session_at(folder)
+        if not path:
+            path = os.path.realpath(folder)
+            repo = os.path.basename(main_checkout(path) or path)
+            self.sessions[path] = {"id": conversation, "name": f"{repo}:{branch_of(path)}"}
+            self.save()
+            self.refresh()
+            self.select(path)
+            return
+        self.select(path)
+        tabs = self.tabs_of(path)
+        terminal = Terminal(folder, ["claude", "--resume", conversation])
+        self.wire_keys(terminal)
+        terminal.pty.ended.connect(lambda: self.close_shell(tabs, terminal))
+        tabs.setCurrentIndex(tabs.addTab(terminal, f"Routine: {name.replace('&', '&&')}"))
+        self.stack.setCurrentWidget(tabs)
+        terminal.setFocus()
+        self.update_tab_keys()
 
     # ------------------------------------------------------------ unfinished work
 
@@ -544,6 +746,9 @@ class Cockpit(QMainWindow):
     def refresh(self):
         items = {self.list.item(i).data(Qt.UserRole): self.list.item(i) for i in range(self.list.count())}
         changed = False
+        found_routines = routines.load()
+        flagged = {os.path.normcase(folder) for r in found_routines for folder, result in r["results"].items()
+                   if result["state"] in routines.BAD}
         for path, session in [(ASK, None), *self.sessions.items()]:
             item = items.get(path)
             if not item:  # new ones go to the end: rows never move under the mouse
@@ -562,6 +767,8 @@ class Cockpit(QMainWindow):
             name, folder = (session["name"], os.path.basename(path)) if session else ("Ask", "side chat")
             if found := self.shown_events(path):
                 text += f" · {watch.short(found[0])}"
+            if session and os.path.normcase(path) in flagged:
+                text += " · routine"
             prompt = last_prompt(session["id"] if session else self.ask_id)
             # " · " separates it from the state
             item.setText(f"{name}\n{prompt.replace(' · ', ' ') or folder} · {text}")
@@ -575,6 +782,7 @@ class Cockpit(QMainWindow):
         self.update_command_buttons()
         self.update_event_bar()
         self.update_remove_button()
+        self.update_watch_panel()
         if changed:
             self.save()
         if self.current in self.sessions:  # Claude may have moved to another folder
@@ -637,6 +845,7 @@ class Cockpit(QMainWindow):
         self.drop_tabs(path)
         del self.sessions[path]
         self.events.pop(path, None)
+        self.unknown.pop(path, None)
         if self.dismissed.pop(path, None):
             self.settings.setValue("dismissed", json.dumps(self.dismissed))
         self.save()
@@ -1157,6 +1366,8 @@ class Cockpit(QMainWindow):
     def closeEvent(self, event):
         names = {**{path: s["name"] for path, s in self.sessions.items()}, ASK: "Ask"}
         busy = [name for path, name in names.items() if self.working(path)]  # a background shell dies with Claude too
+        busy += [f"Routine: {r['name']}" for r in routines.load()
+                 if r["kind"] == "claude" and r["id"] in self.runner.running]
         warnings = ["Claude is not finished in:\n\n" + "\n".join(busy)] if busy else []
         running = self.running()
         if running:
@@ -1165,6 +1376,7 @@ class Cockpit(QMainWindow):
                 self, "Quit", "\n\n".join(warnings) + "\n\nQuit and stop it?") != QMessageBox.Yes:
             event.ignore()
             return
+        self.runner.stop_all()
         for path in list(self.tabs):
             self.drop_tabs(path)  # stops Claude and the shells; the conversations are resumed next time
         super().closeEvent(event)

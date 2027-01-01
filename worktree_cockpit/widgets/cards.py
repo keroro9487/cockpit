@@ -29,7 +29,7 @@ class SessionDelegate(QStyledItemDelegate):
         painter.setRenderHint(QPainter.Antialiasing)
         background = QColor(theme.current.raised if selected or option.state & QStyle.State_MouseOver else theme.current.surface)
         painter.fillPath(shape, background)
-        event = state.endswith((" · CI failed", " · review", " · conflict"))
+        event = state.endswith((" · CI failed", " · review", " · conflict", " · routine"))
         finished = state.endswith(" · can remove")
         if state.startswith("needs you") or event or finished:  # stands out from across the room
             tint = QColor(color if state.startswith("needs you") else theme.current.red if event else theme.current.green)

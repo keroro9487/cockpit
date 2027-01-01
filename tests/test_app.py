@@ -6,12 +6,12 @@ import time
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import QPoint, QPointF, QSettings
+from PySide6.QtCore import QPoint, QPointF, QSettings, Qt
 from PySide6.QtGui import QAction, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QStyleOptionViewItem
 
-from worktree_cockpit import crash, rename, sessions, watch
+from worktree_cockpit import crash, rename, routines, sessions, watch
 from worktree_cockpit import window as main_window
 from worktree_cockpit.cli import new as cli_new
 from worktree_cockpit.cli import todo as cli_todo
@@ -1187,3 +1187,93 @@ def test_stopping_the_tree_ends_what_the_command_started(tmp_path):
     size = beat.stat().st_size
     time.sleep(0.5)
     assert beat.stat().st_size == size
+
+
+def routine_fields(**fields):
+    return {"name": "check", "kind": "command", "body": "exit 0", "minutes": 5, "at": None, "where": "main",
+            "tools": "Read", "enabled": True, **fields}
+
+
+def test_routine_schedule_and_hold():
+    number = routines.add("a", routine_fields(kind="claude"), 0)
+    assert not routines.due(routines.find(number), 299) and routines.due(routines.find(number), 300)
+    routines.set_result(number, "a", state="need_you")
+    assert not routines.due(routines.find(number), 300)  # a Claude waits for the user
+    routines.seen(number)
+    assert routines.due(routines.find(number), 300)
+    routines.update(number, kind="command")
+    routines.set_result(number, "a", state="need_you")
+    assert routines.due(routines.find(number), 300)  # a command goes on
+    noon = time.mktime((2026, 6, 1, 12, 0, 0, 0, 0, -1))
+    assert routines.next_run({"at": "13:00"}, noon) == noon + 3600
+    assert routines.next_run({"at": "12:00"}, noon) == noon + 24 * 3600
+
+
+@pytest.mark.parametrize("code, out, state", [
+    (0, '{"structured_output": {"status": "ok", "summary": "s"}}', "ok"),
+    (0, 'warning\n{"structured_output": {"status": "need_you", "summary": "s"}}', "need_you"),
+    (0, '{"is_error": true, "structured_output": {"status": "ok", "summary": "s"}}', "failed"),
+    (1, "not logged in", "failed"),
+])
+def test_routine_claude_result(code, out, state):
+    assert routines.parse("claude", code, out)[0] == state
+
+
+@pytest.mark.parametrize("body, state", [("echo hello", "ok"), ("echo hello; exit 3", "need_you")])
+def test_routine_command_runs_in_every_worktree(tmp_path, body, state):
+    main = str(tmp_path / "repo")
+    subprocess.run(["git", "init", "-q", main], check=True)
+    subprocess.run(["git", "-C", main, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q",
+                    "--allow-empty", "-m", "1"], check=True)
+    subprocess.run(["git", "-C", main, "worktree", "add", "-q", "-b", "x", str(tmp_path / "x")], check=True)
+    number = routines.add(cli_todo.repo_of(main), routine_fields(body=body, where="worktrees"), 0)
+    runner = routines.Runner(lambda folder: True)  # a command does not wait for a Claude
+
+    deadline = time.monotonic() + 30  # no Qt events: a window left by another test would run the routine too
+    runner.tick()
+    while runner.running and time.monotonic() < deadline:
+        time.sleep(0.05)
+        runner.tick()
+    results = routines.find(number)["results"]
+    assert [r["state"] for r in results.values()] == [state, state]
+    assert all("hello" in r["summary"] for r in results.values())
+
+
+def test_routine_claude_waits_for_a_busy_folder_and_an_interrupted_run_is_reported(tmp_path):
+    main = str(tmp_path / "repo")
+    subprocess.run(["git", "init", "-q", main], check=True)
+    number = routines.add(cli_todo.repo_of(main), routine_fields(kind="claude"), 0)
+    routines.Runner(lambda folder: True).tick()
+    assert routines.find(number)["results"] == {} and len(routines.find(number)["queue"]) == 1
+    routines.set_result(number, main, state="running")
+    routines.Runner(lambda folder: False)
+    assert routines.find(number)["results"][main]["state"] == "failed"
+
+
+def test_routine_stop_ends_the_run(tmp_path):
+    main = str(tmp_path / "repo")
+    subprocess.run(["git", "init", "-q", main], check=True)
+    number = routines.add(cli_todo.repo_of(main), routine_fields(body="sleep 60"), 0)
+    runner = routines.Runner(lambda folder: False)
+    runner.tick()
+    process = runner.running[number][0]
+    runner.stop(number)
+    assert process.poll() is not None and not runner.running
+    assert [r["state"] for r in routines.find(number)["results"].values()] == ["failed"]
+
+
+def test_watch_tab_shows_checks_and_routines(runnable):
+    window = runnable.window
+    window.events, window.unknown = {runnable.main: []}, {runnable.tree: {"ci"}}
+    number = routines.add(cli_todo.repo_of(runnable.main), routine_fields(), 0)
+    routines.set_result(number, runnable.tree, state="need_you", summary="boom", ran=time.time(), session="")
+    window.refresh()
+    checks, routine = window.watch_panel.shown
+    assert [row[1].split(": ", 1)[1].split(":")[0] for row in checks[4]] == ["ok", "could not check"]
+    assert "needs you" in routine[1] and "boom" in routine[4][0][1]
+    assert window.lower.tabText(1) == "Watch ●"
+    cards = {window.list.item(i).data(Qt.UserRole): window.list.item(i).text()
+             for i in range(window.list.count())}
+    assert cards[runnable.tree].endswith(" · routine") and not cards[runnable.main].endswith(" · routine")
+    window.open_row(("session", runnable.tree))
+    assert window.current == runnable.tree
