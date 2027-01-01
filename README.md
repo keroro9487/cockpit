@@ -50,17 +50,20 @@ cd cockpit
   delete worktree and local branch** there to delete them too. The main checkout, a worktree with uncommitted or
   unpushed work, a branch with commits on no remote and the remote branch are all kept. Ignored files such as `.env`
   go with the worktree for good.
-- **Events**: every five minutes (or as set) while it is open, the app looks at each session's worktree with `git` and `gh`, without
+- **Events**: off until turned on for a repository, in **Manage…** of the Watch tab or by right-clicking a session.
+  Then every five minutes (or as set) while it is open, the app looks at each session's worktree with `git` and `gh`, without
   starting Claude. It marks the session's card and shows a row above the terminal for: failed CI checks or review comments
   by others on the branch's pull request, a branch behind or conflicting with the branch it grew from (origin's default, or the one the main checkout is on), and a branch that is
   done with (merged, deleted on the remote, or its folder gone). **Give to Claude** sends a prompt for it to the session,
   once its Claude is idle; a branch that is done with offers **Remove session** instead. **Dismiss** hides the row until
-  there is something new. Right-click a session to choose what its repository is watched for. CI and review comments need
+  there is something new. Right-click a session to choose what its repository is watched for; a finished session is only
+  marked where that is on. CI and review comments need
   the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`; the rest needs only git.
 - **Watch** (tab beside the to-do list) shows what needs you in the repository on screen: what those checks found or
   could not check, and what your routines report. Click one to go to its session or read its output. **Manage…** opens
-  the routines, the settings of the built-in checks (on or off, how often, and what each repository is checked for)
-  and every result in every repository.
+  that repository's routines, what it is checked for (or not at all) and all its results, and how often its
+  built-in checks run. A session on the default branch has no branch work to
+  check, and reads **not checked**.
 - **Routines** (**Manage…** in the Watch tab) are your own checks of a repository: a shell command, where an exit
   code other than 0 means that it needs you, or a prompt for a headless Claude. Each runs every so many minutes or
   hours, or daily, in the repository folder or in each worktree. They run only while the app is open; missed runs are

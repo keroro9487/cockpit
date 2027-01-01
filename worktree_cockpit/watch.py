@@ -69,6 +69,18 @@ def base_of(path, default):
     return min((default, other), key=lambda base: ahead(path, base))  # the first of equals
 
 
+def not_checked(path):
+    """Why there is nothing to compare the worktree's work with, "" if there is: check() passes such a one by, which
+    must not read as all being well."""
+    if not os.path.isdir(path):
+        return ""  # that it is gone is said as an event
+    branch = git(path, "symbolic-ref", "-q", "--short", "HEAD").strip()
+    if not branch:
+        return "no branch"
+    default = default_remote_branch(path)
+    return "default branch" if default and default.endswith(f"/{branch}") else ""
+
+
 def check(path, off=()):
     """(events, unknown) of the worktree: unknown are the kinds that could not be looked at this time."""
     events, unknown = [], set()

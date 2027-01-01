@@ -82,6 +82,8 @@ QToolButton::menu-button {{ width: 20px; border: none; border-left: 1px solid {t
 QToolButton::menu-button:hover {{ background: {t.border}; }}
 QLineEdit {{ background: {t.surface}; border: 1px solid {t.border}; border-radius: 6px; padding: 4px 6px; }}
 QLineEdit:focus {{ border-color: {t.accent}; }}
+QSpinBox:disabled {{ background: transparent; color: {t.muted}; border: 1px dashed {t.border}; }}
+QCheckBox:disabled, QLabel:disabled {{ color: {t.muted}; }}
 QAbstractItemView QLineEdit {{ border-radius: 0; padding: 0; }}
 QTabWidget::pane {{ border: none; border-top: 1px solid {t.border}; }}
 QTabBar::tab {{ background: transparent; color: {t.muted}; border: none; border-bottom: 2px solid transparent;

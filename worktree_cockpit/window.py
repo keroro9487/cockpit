@@ -42,7 +42,7 @@ from worktree_cockpit.widgets.tasks import TaskStrip
 from worktree_cockpit.widgets.todo import TodoPanel
 
 POLL_MS = 2000
-WATCH_MINUTES = 5  # unless set: how often the worktrees are looked at for events: it fetches, and asks GitHub
+WATCH_MINUTES = 5  # unless set: how often a repository's worktrees are looked at: it fetches, and asks GitHub
 ASK = "ask"  # the key of the side chat's row, where a session's is its worktree (an absolute path)
 
 
@@ -86,13 +86,16 @@ class Cockpit(QMainWindow):
         self.events = {}  # session's worktree -> what watch.check() found there last
         # session's worktree -> keys of the events the user has seen to
         self.dismissed = json.loads(self.settings.value("dismissed", "{}"))
-        # repository, as repo_key() names it -> the kinds of events it is not watched for
+        # repository, as repo_key() names it -> the kinds of events it is not watched for; one not in here, for none
         self.watch_off = json.loads(self.settings.value("watch_off", "{}"))
         self.watcher = Background(self)
         self.deleter = Background(self)  # deletes the worktrees of removed sessions
-        self.watch_due = 0  # time.monotonic() of the next look
-        self.watched = None  # time.time() of the last one
+        # repository -> minutes between looks, where not WATCH_MINUTES
+        self.watch_every = json.loads(self.settings.value("watch_every", "{}"))
+        self.watch_due = {}  # repository -> time.monotonic() of its next look; not in here: now
+        self.watched = {}  # session's worktree -> time.time() of its last look
         self.unknown = {}  # session's worktree -> the kinds that could not be looked at then
+        self.skipped = {}  # session's worktree -> why there was nothing to look at, as watch.not_checked() says it
         self.bad = set()  # (routine, folder) whose result needs the user
         self.runner = routines.Runner(self.busy_in)
         self.manage = None  # the Manage window of the Watch tab, while it is open
@@ -311,8 +314,7 @@ class Cockpit(QMainWindow):
             self.lister.start("claude", ["agents", "--json"])
         self.take_request()
         self.todos.load()  # a Claude may have changed it
-        if self.watch_on() and time.monotonic() >= self.watch_due:
-            self.watch()
+        self.watch()
         if self.runner.tick():
             self.refresh()
         else:
@@ -325,29 +327,46 @@ class Cockpit(QMainWindow):
             self.repo_keys[path] = cli_todo.repo_of(path)
         return self.repo_keys[path]
 
+    def off_of(self, repo):
+        """The kinds that repository is not watched for: all of them until the user turns it on."""
+        return self.watch_off.get(repo, list(watch.KINDS))
+
     def off(self, path):
-        return self.watch_off.get(self.repo_key(path), [])
+        return self.off_of(self.repo_key(path))
 
     def watch(self):
         if self.watcher.busy:
             return
-        self.watch_due = time.monotonic() + 60 * self.watch_minutes()
-        wanted = [(path, self.repo_key(path), self.off(path)) for path in self.sessions]
+        now = time.monotonic()
+        wanted = [(path, self.repo_key(path), self.off(path)) for path in self.sessions
+                  if now >= self.watch_due.get(self.repo_key(path), 0)]
+        if not wanted:
+            return
+        for _, repo, _ in wanted:
+            self.watch_due[repo] = now + 60 * self.watch_minutes(repo)
 
         def look():
-            fetched, found = set(), {}
+            fetched, found, skipped = set(), {}, {}
             for path, repo, off in wanted:
+                if set(watch.KINDS) <= set(off):  # turned off: not even fetched
+                    found[path] = [], set()
+                    continue
                 if repo not in fetched and os.path.isdir(path):
                     fetched.add(repo)  # the worktrees of a repository share what is fetched
                     watch.fetch(path)
                 found[path] = watch.check(path, off)
-            return found
+                skipped[path] = watch.not_checked(path)
+            return found, skipped
 
-        self.watcher.run(look, self.on_watched)
+        def done(result):
+            found, skipped = result
+            self.skipped.update(skipped)
+            self.on_watched(found)
+
+        self.watcher.run(look, done)
 
     def on_watched(self, found):
         news = False
-        self.watched = time.time()
         for path, (events, unknown) in found.items():
             if path not in self.sessions:
                 continue
@@ -355,6 +374,7 @@ class Cockpit(QMainWindow):
             # what could not be looked at this time stays as it was
             events = events + [e for e in before if e["kind"] in unknown]
             self.events[path] = events
+            self.watched[path] = time.time()
             self.unknown[path] = unknown
             keys = {e["key"] for e in events}
             gone = [k for k in self.dismissed.get(path, []) if k not in keys and k.partition(":")[0] not in unknown]
@@ -398,19 +418,16 @@ class Cockpit(QMainWindow):
         self.set_kind(self.repo_key(path), kind, on)
 
     def set_kind(self, repo, kind, on):
-        off = [k for k in self.watch_off.get(repo, []) if k != kind]
+        off = [k for k in self.off_of(repo) if k != kind]
         self.watch_off[repo] = off if on else [*off, kind]
         self.settings.setValue("watch_off", json.dumps(self.watch_off))
-        self.watch_due = 0
+        self.watch_due.pop(repo, None)
         self.refresh()
 
     # ------------------------------------------------------------ routines and the Watch tab
 
-    def watch_on(self):
-        return self.settings.value("watch_on", True, type=bool)
-
-    def watch_minutes(self):
-        return int(self.settings.value("watch_minutes", WATCH_MINUTES))
+    def watch_minutes(self, repo):
+        return self.watch_every.get(repo, WATCH_MINUTES)
 
     def busy_in(self, path):
         """Whether a Claude is at work in that folder, so that a Claude routine had better wait."""
@@ -425,8 +442,8 @@ class Cockpit(QMainWindow):
             events, unknown = self.shown_events(path), self.unknown.get(path)
             base = {"data": ("session", path), "repo": self.repo_key(path), "where": session["name"].partition(":")[2]
                     or os.path.basename(path), "when": "", "tip": path, "what": "Built-in checks", "bad": False}
-            if self.watched:
-                base["when"] = time.strftime("%H:%M", time.localtime(self.watched))
+            if path in self.watched:
+                base["when"] = time.strftime("%H:%M", time.localtime(self.watched[path]))
             for each in events:
                 found.append({**base, "what": each["text"], "state": "needs you", "bad": True})
             if unknown:
@@ -434,7 +451,13 @@ class Cockpit(QMainWindow):
                 found.append({**base, "what": f"Could not check: {kinds}", "state": "unknown", "bad": True,
                               "tip": f"{path}\nIs gh installed and signed in?"})
             if not events and not unknown:
-                found.append({**base, "state": "ok" if path in self.events else "not checked yet"})
+                if set(watch.KINDS) <= set(self.off(path)):
+                    state = "off"
+                elif reason := self.skipped.get(path):
+                    state = f"not checked ({reason})"
+                else:
+                    state = "ok" if path in self.events else "not checked yet"
+                found.append({**base, "state": state})
         for routine in routines.load():
             for folder, result in routine["results"].items():
                 path = self.session_at(folder)
@@ -466,21 +489,24 @@ class Cockpit(QMainWindow):
                 what = f"{r['what']} {r['state']}" if r["data"][0] == "result" else r["what"]
                 rows.append((r["data"], what, " · ".join(filter(None, (r["where"], r["when"]))), r["tip"]))
         foot = []
-        ok = sum(r["repo"] == repo and not r["bad"] for r in results)
-        if ok:
-            foot.append(f"{ok} other ok")
+        here = [r["state"] for r in results if r["repo"] == repo and not r["bad"]]
+        if ok := here.count("ok"):
+            foot.append(f"{ok} ok")
+        if skipped := sum(state.startswith("not checked") for state in here):
+            foot.append(f"{skipped} not checked")
         if elsewhere := len(problems) - len(rows):
-            foot.append(f"{elsewhere} in other repositories (Manage…)")
+            foot.append(f"{elsewhere} in other repositories")
         if self.runner.running:
             foot.append(f"{len(self.runner.running)} running")
-        if not self.watch_on():
-            foot.append("built-in checks are off")
+        if repo and set(watch.KINDS) <= set(self.off_of(repo)):
+            foot.append("built-in checks are off here")
         if not rows:
             foot.insert(0, "Nothing needs you here" if repo else "Pick a session to see its repository")
         # the count is of this repository's; a dot, that there is something only elsewhere
         self.lower.setTabText(1, f"Watch ({len(rows)})" if rows else "Watch ●" if problems else "Watch")
         self.lower.setTabToolTip(1, os.path.basename(repo) or "no repository")
         self.watch_panel.show_problems(rows, " · ".join(foot))
+        self.watch_panel.manage_button.setEnabled(bool(repo))
         if self.manage:
             self.manage.load()
 
@@ -489,25 +515,30 @@ class Cockpit(QMainWindow):
         self.lower.setTabToolTip(0, whose)
 
     def open_manage(self):
-        repos = self.routine_repos()
-        repo = self.repo_key(self.current) if self.current in self.sessions else ""
-        self.manage = ManageDialog(self, repos, repo, watch.KINDS)
+        if self.current not in self.sessions:
+            return
+        self.manage = ManageDialog(self, self.repo_key(self.current), watch.KINDS)
         self.manage.exec()
         self.manage.deleteLater()
         self.manage = None
 
-    def check_now(self):
+    def check_now(self, repo):
+        self.watch_due.pop(repo, None)
         self.watch()
         self.statusBar().showMessage("Checking the sessions' worktrees", 3000)
 
-    def set_watch_on(self, on):
-        self.settings.setValue("watch_on", on)
-        self.watch_due = 0
+    def set_repo_watched(self, repo, on):
+        """All the built-in checks of a repository at once; those of GitHub only where gh can make them."""
+        unable = [] if shutil.which("gh") else ["ci", "review"]
+        self.watch_off[repo] = unable if on else list(watch.KINDS)
+        self.settings.setValue("watch_off", json.dumps(self.watch_off))
+        self.watch_due.pop(repo, None)
         self.refresh()
 
-    def set_watch_minutes(self, minutes):
-        self.settings.setValue("watch_minutes", minutes)
-        self.watch_due = time.monotonic() + 60 * minutes
+    def set_watch_minutes(self, repo, minutes):
+        self.watch_every[repo] = minutes
+        self.settings.setValue("watch_every", json.dumps(self.watch_every))
+        self.watch_due[repo] = time.monotonic() + 60 * minutes
 
     def open_row(self, data, parent=None):
         """A row of the Watch tab, or of the results in the Manage window, was picked."""
@@ -525,19 +556,10 @@ class Cockpit(QMainWindow):
         menu.addAction("Run now", lambda: self.run_now(number)).setEnabled(number not in self.runner.running)
         menu.addAction("Mark as seen", lambda: (routines.seen(number), self.refresh()))
 
-    def routine_repos(self):
-        """(name, repository as a routine stores it) of those used here."""
-        return [(os.path.basename(repo), cli_todo.repo_of(repo)) for repo in self.repos()]
-
-    def edit_routine(self, number, parent=None):
+    def edit_routine(self, number, parent=None, repo=""):
+        """Change a routine, or without a number add one to repo."""
         routine = routines.find(number) if number else None
-        repo = self.repo_key(self.current) if self.current in self.sessions else ""
-        repos = self.routine_repos()
-        if not repos and not routine:
-            QMessageBox.information(parent or self, "Watch",
-                                    "Start a session first: a routine belongs to its repository.")
-            return
-        dialog = RoutineDialog(parent or self, repos, repo, routine)
+        dialog = RoutineDialog(parent or self, routine)
         if dialog.exec() != QDialog.Accepted:
             return
         fields = dialog.fields()
@@ -546,7 +568,7 @@ class Cockpit(QMainWindow):
             # what the old one found says nothing about the new one
             routines.update(number, next=routines.next_run(fields, time.time()), queue=[], results={}, **fields)
         else:
-            routines.add(dialog.repo.currentData(), fields, time.time())
+            routines.add(repo, fields, time.time())
         self.refresh()
 
     def enable_routine(self, number, on):

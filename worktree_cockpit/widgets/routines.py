@@ -1,5 +1,6 @@
 """The Watch tab of the left column, and the windows that set up what is watched."""
 import os
+import shutil
 import time
 
 from PySide6.QtCore import Qt, QTime, Signal
@@ -27,17 +28,11 @@ def buttons_of(dialog):
 
 
 class RoutineDialog(QDialog):
-    def __init__(self, parent, repos, repo, routine=None):
-        """repos: (name, repository) to choose from; repo: the one chosen for a new routine."""
+    def __init__(self, parent, routine=None):
         super().__init__(parent)
         routine = routine or {}
         self.setWindowTitle("Edit routine" if routine else "New routine")
         self.setMinimumWidth(520)
-        self.repo = QComboBox()
-        for name, each in repos:
-            self.repo.addItem(name, each)
-        self.repo.setCurrentIndex(max(0, self.repo.findData(routine.get("repo", repo))))
-        self.repo.setEnabled(not routine)
         self.name = QLineEdit(routine.get("name", ""))
         self.kind = QComboBox()
         self.kind.addItem("Command (no tokens)", "command")
@@ -70,7 +65,6 @@ class RoutineDialog(QDialog):
         buttons = buttons_of(self)
         self.ok = buttons.button(QDialogButtonBox.Ok)
         self.form = QFormLayout(self)
-        self.form.addRow("Repository", self.repo)
         self.form.addRow("Name", self.name)
         self.form.addRow("Type", self.kind)
         self.form.addRow("Command", self.body)
@@ -110,7 +104,7 @@ class RoutineDialog(QDialog):
             self.amount.setValue(minutes // 60 if minutes % 60 == 0 else minutes)
 
     def check(self):
-        self.ok.setEnabled(bool(self.repo.count() and self.name.text().strip() and self.body.toPlainText().strip()))
+        self.ok.setEnabled(bool(self.name.text().strip() and self.body.toPlainText().strip()))
 
     def fields(self):
         daily = self.schedule.currentIndex() == 1
@@ -211,19 +205,20 @@ def fill(tree, rows):
 
 
 class ManageDialog(QDialog):
-    """Routines, built-in checks and every result. window: the main window, which does what is asked for here."""
+    """The routines, built-in checks and results of one repository. window: the main window, which does what is asked
+    for here."""
 
-    def __init__(self, window, repos, repo, kinds):
+    def __init__(self, window, repo, kinds):
         super().__init__(window)
-        self.window = window
+        self.window, self.repo = window, repo
         self.shown = None  # what the tables were built from
-        self.setWindowTitle("Watch")
+        self.setWindowTitle(f"Watch · {os.path.basename(repo)}")
         self.resize(860, 520)
         self.tabs = QTabWidget()
 
         page = QWidget()
         lay = QVBoxLayout(page)
-        self.routines = table(["Routine", "Repository", "Type", "Runs", "State"])
+        self.routines = table(["Routine", "Type", "Runs", "State"])
         self.routines.itemDoubleClicked.connect(lambda *_: self.edit())
         self.routines.itemChanged.connect(self.tick)
         self.routines.currentItemChanged.connect(lambda *_: self.enable())
@@ -231,7 +226,7 @@ class ManageDialog(QDialog):
         lay.addWidget(self.routines)
         row = QHBoxLayout()
         self.actions = {}
-        for label, act in (("Add…", lambda: window.edit_routine(None, self)), ("Edit…", self.edit),
+        for label, act in (("Add…", lambda: window.edit_routine(None, self, repo)), ("Edit…", self.edit),
                            ("Run now", lambda: window.run_now(self.number())),
                            ("Stop", lambda: window.stop_routine(self.number())),
                            ("Delete…", lambda: window.delete_routine(self.number(), self))):
@@ -242,34 +237,10 @@ class ManageDialog(QDialog):
         lay.addLayout(row)
         self.tabs.addTab(page, "Routines")
 
-        page = QWidget()
-        form = QFormLayout(page)
-        form.addRow(QLabel("The app looks at each session's worktree with git and gh, without starting Claude.",
-                           wordWrap=True))
-        self.on = QCheckBox("Check the sessions' worktrees", checked=window.watch_on())
-        self.minutes = QSpinBox(minimum=1, maximum=24 * 60, value=window.watch_minutes(), suffix=" minutes")
-        self.repo = QComboBox()
-        for label, each in repos:
-            self.repo.addItem(label, each)
-        self.repo.setCurrentIndex(max(0, self.repo.findData(repo)))
-        form.addRow("", self.on)
-        form.addRow("Every", self.minutes)
-        form.addRow("Repository", self.repo)
-        self.kinds = {}
-        for kind, label in kinds.items():
-            box = self.kinds[kind] = QCheckBox(label)
-            box.toggled.connect(lambda on, kind=kind: self.repo.count() and window.set_kind(self.repo.currentData(),
-                                                                                        kind, on))
-            form.addRow("Look for" if len(self.kinds) == 1 else "", box)
-        form.addRow("", QLabel("CI and review comments need the gh CLI, signed in."))
-        form.addRow("", QPushButton("Check now", clicked=lambda: window.check_now(), autoDefault=False))
-        self.on.toggled.connect(window.set_watch_on)
-        self.minutes.valueChanged.connect(window.set_watch_minutes)
-        self.repo.currentIndexChanged.connect(lambda _: self.show_kinds())
-        self.show_kinds()
+        page = self.checks_page(window, repo, kinds)
         self.tabs.addTab(page, "Built-in checks")
 
-        self.results = table(["Repository", "What", "Where", "When", "Result"])
+        self.results = table(["What", "Where", "When", "Result"])
         self.results.itemDoubleClicked.connect(
             lambda item, _: window.open_row(item.data(0, Qt.UserRole), self))
         self.tabs.addTab(self.results, "Results")
@@ -281,24 +252,70 @@ class ManageDialog(QDialog):
         self.load()
         self.enable()
 
+    def checks_page(self, window, repo, kinds):
+        """One switch, and under it all that only matters while it is on, greyed out together while it is off."""
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        self.on = QCheckBox("Check this repository's sessions")
+        bold = self.on.font()
+        bold.setBold(True)
+        self.on.setFont(bold)
+        lay.addWidget(self.on)
+        lay.addWidget(QLabel("Looks at each session's worktree in the background. No Claude, no tokens.",
+                             wordWrap=True))
+        self.settings = QWidget()
+        inner = QVBoxLayout(self.settings)
+        inner.setContentsMargins(24, 12, 0, 0)
+
+        row = QHBoxLayout()
+        self.minutes = QSpinBox(minimum=1, maximum=24 * 60, value=window.watch_minutes(repo), suffix=" minutes")
+        row.addWidget(QLabel("Every"))
+        row.addWidget(self.minutes)
+        row.addWidget(QPushButton("Check now", clicked=lambda: window.check_now(repo), autoDefault=False))
+        row.addStretch()
+        inner.addLayout(row)
+
+        self.gh = bool(shutil.which("gh"))
+        self.kinds = {}
+        for heading, group in (("The branch", ("behind", "merged")), ("Its pull request on GitHub", ("ci", "review"))):
+            inner.addSpacing(12)
+            inner.addWidget(QLabel(f"<b>{heading}</b>"))
+            for kind in group:
+                box = self.kinds[kind] = QCheckBox(kinds[kind])
+                box.toggled.connect(lambda on, kind=kind: (window.set_kind(repo, kind, on), self.show_kinds()))
+                inner.addWidget(box)
+        inner.addWidget(QLabel("Needs the gh CLI, signed in." if self.gh else
+                               "Not available: the gh CLI is not installed.", wordWrap=True))
+
+        lay.addWidget(self.settings)
+        lay.addStretch()
+        self.on.toggled.connect(lambda on: (window.set_repo_watched(repo, on), self.show_kinds()))
+        self.minutes.valueChanged.connect(lambda minutes: window.set_watch_minutes(repo, minutes))
+        self.show_kinds()
+        return page
+
     def show_kinds(self):
-        off = self.window.watch_off.get(self.repo.currentData(), [])
-        for kind, box in self.kinds.items():
+        off = self.window.off_of(self.repo)
+        on = not set(self.kinds) <= set(off)
+        for kind, box in (("", self.on), *self.kinds.items()):
+            usable = self.gh or kind not in ("ci", "review")
             box.blockSignals(True)
-            box.setChecked(kind not in off)
-            box.setEnabled(bool(self.repo.count()))
+            box.setChecked(on if not kind else kind not in off and usable)
+            box.setEnabled(usable)
             box.blockSignals(False)
+        self.settings.setEnabled(on)
 
     def load(self):
         now = time.time()
         found = []
         for routine in routines.load():
+            if routine["repo"] != self.repo:
+                continue
             state, color = state_text(routine, routine["id"] in self.window.runner.running, now)
             when = routine["at"] and f"daily {routine['at']}" or f"every {every(routine['minutes'])}"
-            cells = [routine["name"], os.path.basename(routine["repo"]),
-                     "Claude" if routine["kind"] == "claude" else "Command", when, state]
+            cells = [routine["name"], "Claude" if routine["kind"] == "claude" else "Command", when, state]
             found.append((routine["id"], cells, routine["body"], color, routine["enabled"]))
-        results = self.window.watch_results()
+        results = [r for r in self.window.watch_results() if r["repo"] == self.repo]
         if (found, results) == self.shown:
             return
         self.shown = found, results
@@ -308,7 +325,7 @@ class ManageDialog(QDialog):
             self.routines.topLevelItem(i).setCheckState(0, Qt.Checked if row[4] else Qt.Unchecked)
         self.routines.resizeColumnToContents(0)
         self.routines.blockSignals(False)
-        fill(self.results, [(r["data"], [os.path.basename(r["repo"]), r["what"], r["where"], r["when"], r["state"]],
+        fill(self.results, [(r["data"], [r["what"], r["where"], r["when"], r["state"]],
                              r["tip"], theme.current.red if r["bad"] else theme.current.text) for r in results])
 
     def number(self):

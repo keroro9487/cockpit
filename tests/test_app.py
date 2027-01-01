@@ -772,6 +772,7 @@ def test_remove_finished_keeps_sessions_with_work(app, monkeypatch, tmp_path):
 
     window = main_window.Cockpit()
     window.sessions = {path: {"id": path, "name": os.path.basename(path)} for path in (clean, dirty, gone)}
+    window.watch_off = {window.repo_key(path): [] for path in window.sessions}  # off unless turned on
     window.refresh()
     assert window.remove_button.isHidden()
 
@@ -926,6 +927,7 @@ def test_watch_reads_the_pull_request(pushed, monkeypatch):
 
 def test_an_event_is_marked_handed_to_claude_and_dismissed(two, monkeypatch):
     window, status = two
+    window.watch_off = {window.repo_key(path): [] for path in window.sessions}  # off unless turned on
     sent = []
     monkeypatch.setattr(window, "send_command", sent.append)
     status["/tmp/a"] = "busy"
@@ -982,6 +984,7 @@ def runnable(app, monkeypatch, tmp_path):
     subprocess.run(["git", "-C", main, "worktree", "add", "-q", "-b", "b", tree], check=True)
     window = main_window.Cockpit()
     window.sessions = {main: {"id": "1", "name": "repo:main"}, tree: {"id": "2", "name": "repo:b"}}
+    window.watch_off = {window.repo_key(path): [] for path in window.sessions}  # off unless turned on
     window.refresh()
     return SimpleNamespace(window=window, main=main, tree=tree, started=started, disposed=disposed)
 
@@ -1273,7 +1276,7 @@ def test_watch_tab_shows_only_the_problems_of_the_repository_on_screen(runnable)
     window.refresh()
     rows, foot = window.watch_panel.shown
     assert [row[1] for row in rows] == ["Could not check: Failed CI checks", "check needs you"]
-    assert "1 other ok" in foot and "1 in other repositories" in foot
+    assert "1 ok" in foot and "1 in other repositories" in foot
     assert window.lower.tabText(1) == "Watch (2)" and window.lower.tabToolTip(1) == "repo"
     assert window.lower.tabText(0) == "To do" and window.lower.tabToolTip(0) == "repo"
     cards = {window.list.item(i).data(Qt.UserRole): window.list.item(i).text() for i in range(window.list.count())}
@@ -1282,16 +1285,38 @@ def test_watch_tab_shows_only_the_problems_of_the_repository_on_screen(runnable)
     assert window.current == runnable.tree
 
 
-def test_manage_window_lists_all_and_applies_at_once(runnable):
+def test_default_branch_reads_as_not_checked_not_as_ok(runnable):
+    window = runnable.window
+    subprocess.run(["git", "-C", runnable.main, "update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+    subprocess.run(["git", "-C", runnable.main, "symbolic-ref", "refs/remotes/origin/HEAD",
+                    "refs/remotes/origin/main"], check=True)
+    assert watch.not_checked(runnable.main) == "default branch" and watch.not_checked(runnable.tree) == ""
+    window.events, window.skipped = {runnable.main: []}, {runnable.main: "default branch"}
+    assert window.watch_results()[0]["state"] == "not checked (default branch)"
+
+
+def test_manage_window_holds_one_repository_and_applies_at_once(runnable, monkeypatch):
+    monkeypatch.setattr(main_window.shutil, "which", lambda name: name)  # as if gh were installed
     window = runnable.window
     repo = cli_todo.repo_of(runnable.main)
     number = routines.add(repo, routine_fields(), 0)
     routines.set_result(number, runnable.main, state="ok", summary="fine", ran=time.time(), session="")
-    dialog = main_window.ManageDialog(window, [("repo", repo)], repo, watch.KINDS)
+    routines.add("elsewhere", routine_fields(), 0)
+    dialog = main_window.ManageDialog(window, repo, watch.KINDS)
     assert dialog.routines.topLevelItemCount() == 1 and dialog.results.topLevelItemCount() == 3
     dialog.routines.topLevelItem(0).setCheckState(0, Qt.Unchecked)
     assert not routines.find(number)["enabled"]
+    assert window.off_of("never-set") == list(watch.KINDS)  # off until turned on
+    window.watch_off = {}
+    dialog.show_kinds()
+    assert not dialog.on.isChecked() and not dialog.kinds["ci"].isEnabled() and not dialog.minutes.isEnabled()
+    dialog.on.setChecked(True)
+    dialog.minutes.setValue(30)
+    assert window.watch_minutes(repo) == 30 and window.watch_minutes("never-set") == 5
     dialog.kinds["ci"].setChecked(False)
     assert window.watch_off[repo] == ["ci"]
     dialog.on.setChecked(False)
-    assert not window.watch_on()
+    assert window.watch_off[repo] == list(watch.KINDS) and not dialog.kinds["behind"].isEnabled()
+    assert {r["state"] for r in window.watch_results() if r["data"][0] == "session"} == {"off"}
+    dialog.on.setChecked(True)
+    assert window.watch_off[repo] == [] and dialog.kinds["ci"].isChecked()
