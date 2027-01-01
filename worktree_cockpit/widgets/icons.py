@@ -3,7 +3,7 @@ import hashlib
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 
 from worktree_cockpit.widgets import theme
 
@@ -36,20 +36,25 @@ def line_icon(*strokes):
 
 
 def app_icon():
-    """A branch leaving its line, on a blue tile."""
+    """Three branches from one trunk, on a dark tile."""
     pixmap = QPixmap(256, 256)
     pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.Antialiasing)
     painter.setPen(Qt.NoPen)
-    painter.setBrush(QColor("#3b6fd4"))
+    painter.setBrush(QColor("#1a2238"))
     painter.drawRoundedRect(QRectF(8, 8, 240, 240), 56, 56)
-    painter.setPen(QPen(QColor("#ffffff"), 20, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-    painter.drawLine(QPointF(86, 70), QPointF(86, 186))
-    painter.drawPolyline(QPolygonF([QPointF(86, 160), QPointF(174, 116), QPointF(174, 90)]))
+    for x, color in ((60, "#5eead4"), (128, "#fbbf24"), (196, "#f472b6")):
+        branch = QPainterPath(QPointF(128, 204))
+        branch.cubicTo(QPointF(128, 140), QPointF(x, 150), QPointF(x, 70))
+        painter.setBrush(Qt.NoBrush)
+        painter.setPen(QPen(QColor(color), 18, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        painter.drawPath(branch)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(color))
+        painter.drawEllipse(QPointF(x, 66), 23, 23)
     painter.setBrush(QColor("#ffffff"))
-    for x, y in ((86, 66), (86, 192), (174, 78)):
-        painter.drawEllipse(QPointF(x, y), 16, 16)
+    painter.drawEllipse(QPointF(128, 204), 23, 23)
     painter.end()
     return QIcon(pixmap)
 
