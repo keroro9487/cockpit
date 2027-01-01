@@ -500,7 +500,7 @@ def test_todo_list_per_repository(app, capsys, monkeypatch, tmp_path):
     panel.list.setCurrentRow(0)
     panel.set_repo(cli_todo.repo_of(main))
     assert [panel.list.item(i).text() for i in range(panel.list.count())] == ["here"]
-    assert panel.list.currentItem() is None and panel.title.toolTip() == "main"
+    assert panel.list.currentItem() is None
 
 
 def test_todo_drag_and_star_click(app):
@@ -1262,18 +1262,36 @@ def test_routine_stop_ends_the_run(tmp_path):
     assert [r["state"] for r in routines.find(number)["results"].values()] == ["failed"]
 
 
-def test_watch_tab_shows_checks_and_routines(runnable):
+def test_watch_tab_shows_only_the_problems_of_the_repository_on_screen(runnable):
     window = runnable.window
     window.events, window.unknown = {runnable.main: []}, {runnable.tree: {"ci"}}
     number = routines.add(cli_todo.repo_of(runnable.main), routine_fields(), 0)
     routines.set_result(number, runnable.tree, state="need_you", summary="boom", ran=time.time(), session="")
+    other = routines.add("elsewhere", routine_fields(), 0)
+    routines.set_result(other, "elsewhere", state="failed", summary="no", ran=time.time(), session="")
+    window.select(runnable.main)
     window.refresh()
-    checks, routine = window.watch_panel.shown
-    assert [row[1].split(": ", 1)[1].split(":")[0] for row in checks[4]] == ["ok", "could not check"]
-    assert "needs you" in routine[1] and "boom" in routine[4][0][1]
-    assert window.lower.tabText(1) == "Watch ●"
-    cards = {window.list.item(i).data(Qt.UserRole): window.list.item(i).text()
-             for i in range(window.list.count())}
+    rows, foot = window.watch_panel.shown
+    assert [row[1] for row in rows] == ["Could not check: Failed CI checks", "check needs you"]
+    assert "1 other ok" in foot and "1 in other repositories" in foot
+    assert window.lower.tabText(1) == "Watch (2)" and window.lower.tabToolTip(1) == "repo"
+    assert window.lower.tabText(0) == "To do" and window.lower.tabToolTip(0) == "repo"
+    cards = {window.list.item(i).data(Qt.UserRole): window.list.item(i).text() for i in range(window.list.count())}
     assert cards[runnable.tree].endswith(" · routine") and not cards[runnable.main].endswith(" · routine")
     window.open_row(("session", runnable.tree))
     assert window.current == runnable.tree
+
+
+def test_manage_window_lists_all_and_applies_at_once(runnable):
+    window = runnable.window
+    repo = cli_todo.repo_of(runnable.main)
+    number = routines.add(repo, routine_fields(), 0)
+    routines.set_result(number, runnable.main, state="ok", summary="fine", ran=time.time(), session="")
+    dialog = main_window.ManageDialog(window, [("repo", repo)], repo, watch.KINDS)
+    assert dialog.routines.topLevelItemCount() == 1 and dialog.results.topLevelItemCount() == 3
+    dialog.routines.topLevelItem(0).setCheckState(0, Qt.Unchecked)
+    assert not routines.find(number)["enabled"]
+    dialog.kinds["ci"].setChecked(False)
+    assert window.watch_off[repo] == ["ci"]
+    dialog.on.setChecked(False)
+    assert not window.watch_on()

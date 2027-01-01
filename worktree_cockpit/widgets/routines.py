@@ -1,12 +1,12 @@
-"""The Watch tab of the left column, and the dialogs that set up what is watched."""
+"""The Watch tab of the left column, and the windows that set up what is watched."""
 import os
 import time
 
 from PySide6.QtCore import Qt, QTime, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel,
-                               QLineEdit, QMenu, QPlainTextEdit, QPushButton, QSpinBox, QTimeEdit, QTreeWidget,
-                               QTreeWidgetItem, QVBoxLayout, QWidget)
+                               QLineEdit, QListWidget, QListWidgetItem, QMenu, QPlainTextEdit, QPushButton, QSpinBox,
+                               QTabWidget, QTimeEdit, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from worktree_cockpit import routines
 from worktree_cockpit.widgets import theme
@@ -122,26 +122,6 @@ class RoutineDialog(QDialog):
                 "enabled": self.enabled.isChecked()}
 
 
-class ChecksDialog(QDialog):
-    """The built-in checks: how often, and for the repository on screen, what for."""
-
-    def __init__(self, parent, on, minutes, repo_name, kinds, off):
-        super().__init__(parent)
-        self.setWindowTitle("Built-in checks")
-        self.enabled = QCheckBox("Look at the sessions' worktrees", checked=on)
-        self.minutes = QSpinBox(minimum=1, maximum=24 * 60, value=minutes, suffix=" minutes")
-        form = QFormLayout(self)
-        form.addRow("", self.enabled)
-        form.addRow("Every", self.minutes)
-        self.kinds = {}
-        if repo_name:
-            for kind, label in kinds.items():
-                box = self.kinds[kind] = QCheckBox(label, checked=kind not in off)
-                form.addRow(repo_name if len(self.kinds) == 1 else "", box)
-        form.addRow("", QLabel("CI and review comments need the gh CLI, signed in."))
-        form.addRow(buttons_of(self))
-
-
 def state_text(routine, running, now):
     """(text, color) of a routine's row."""
     states = [r["state"] for r in routine["results"].values()]
@@ -159,82 +139,194 @@ def state_text(routine, running, now):
     return f"{'ok · ' if 'ok' in states else ''}next in {ahead}", theme.current.text
 
 
-def routine_rows(found, running, now):
-    """(data, text, tooltip, color, children) of each routine, its folders as the children."""
-    rows = []
-    for routine in found:
-        text, color = state_text(routine, routine["id"] in running, now)
-        when = routine["at"] and f"daily {routine['at']}" or every(routine["minutes"])
-        children = []
-        for folder, result in routine["results"].items():
-            state = result["state"] or "seen"
-            ran = f" {time.strftime('%H:%M', time.localtime(result['ran']))}" if result.get("ran") else ""
-            summary = (result.get("summary") or "").strip()
-            last = summary.splitlines()[-1] if summary else ""
-            shade = theme.current.red if state in routines.BAD else theme.current.muted
-            children.append((("result", routine["id"], folder), f"{os.path.basename(folder)}: {state}{ran}  {last}",
-                             f"{folder}\n{summary}", shade, []))
-        rows.append((("routine", routine["id"]),
-                     f"{routine['name']} ({os.path.basename(routine['repo'])}, {when}) · {text}", routine["body"], color,
-                     children))
-    return rows
-
-
 class WatchPanel(QWidget):
-    """A tree of what is watched and what was found. The window says what is in it, and does what is asked of it."""
+    """What needs the user in the repository on screen, and no more: the rest is in the Manage window."""
 
-    add = Signal()
-    check_now = Signal()
-    activated = Signal(tuple)  # the data of the row that was double-clicked
+    manage = Signal()
+    activated = Signal(tuple)  # the data of the row that was clicked
     menu_asked = Signal(tuple, QMenu)  # the data of the row, and the menu to fill
 
     def __init__(self):
         super().__init__()
-        self.shown = None  # what the tree was built from
-        top = QHBoxLayout()
-        top.addStretch()
-        top.addWidget(QPushButton("Add routine", clicked=lambda: self.add.emit(), autoDefault=False))
-        top.addWidget(QPushButton("Check now", clicked=lambda: self.check_now.emit(), autoDefault=False,
-                                  toolTip="Run the built-in checks now"))
-        self.tree = QTreeWidget(headerHidden=True, indentation=14)
-        self.tree.setExpandsOnDoubleClick(False)
-        self.tree.itemDoubleClicked.connect(lambda item, _: self.activated.emit(item.data(0, Qt.UserRole)))
-        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.tree.customContextMenuRequested.connect(self.menu)
+        self.shown = None  # what was shown last
+        # the window puts it beside the tabs: a row of its own would say again what the tab says
+        self.manage_button = QToolButton(text="Manage…", autoRaise=True,
+                                         toolTip="Routines, built-in checks and all results")
+        self.manage_button.clicked.connect(lambda: self.manage.emit())
+        self.list = QListWidget(wordWrap=True, spacing=3)
+        self.list.itemClicked.connect(lambda item: self.activated.emit(item.data(Qt.UserRole)))
+        self.list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.list.customContextMenuRequested.connect(self.menu)
+        self.foot = QLabel(wordWrap=True)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.addLayout(top)
-        lay.addWidget(self.tree)
+        lay.addWidget(self.list)
+        lay.addWidget(self.foot)
 
-    def show_rows(self, rows):
-        if rows == self.shown:  # not anew at each poll: the selection and the scroll would be lost
+    def show_problems(self, rows, foot):
+        """rows: (data, what is wrong, where, tooltip) each."""
+        if (rows, foot) == self.shown:  # not anew at each poll: the selection and scroll would be lost
             return
-        self.shown = rows
-        scroll = self.tree.verticalScrollBar().value()
-        current = self.tree.currentItem() and self.tree.currentItem().data(0, Qt.UserRole)
-        self.tree.clear()
-
-        def put(parent, row):
-            data, text, tip, color, children = row
-            item = QTreeWidgetItem(parent, [text])
-            item.setData(0, Qt.UserRole, data)
-            item.setToolTip(0, tip)
-            item.setForeground(0, QColor(color))
-            item.setExpanded(True)
-            if data == current:
-                self.tree.setCurrentItem(item)
-            for child in children:
-                put(item, child)
-
-        for row in rows:
-            put(self.tree, row)
-        self.tree.verticalScrollBar().setValue(scroll)
+        self.shown = rows, foot
+        self.foot.setText(foot)
+        self.list.clear()
+        for data, what, where, tip in rows:
+            item = QListWidgetItem(f"✖ {what}\n     {where}", self.list)
+            item.setData(Qt.UserRole, data)
+            item.setToolTip(tip)
+            item.setForeground(QColor(theme.current.red))
 
     def menu(self, pos):
-        item = self.tree.itemAt(pos)
+        item = self.list.itemAt(pos)
         if not item:
             return
         menu = QMenu(self)
-        self.menu_asked.emit(item.data(0, Qt.UserRole), menu)
+        self.menu_asked.emit(item.data(Qt.UserRole), menu)
         if not menu.isEmpty():
-            menu.exec(self.tree.viewport().mapToGlobal(pos))
+            menu.exec(self.list.viewport().mapToGlobal(pos))
+
+
+def table(columns):
+    tree = QTreeWidget(rootIsDecorated=False)
+    tree.setHeaderLabels(columns)
+    return tree
+
+
+def fill(tree, rows):
+    """rows: (data, cells, tooltip, color) each. The selected row stays selected."""
+    current = tree.currentItem() and tree.currentItem().data(0, Qt.UserRole)
+    scroll = tree.verticalScrollBar().value()
+    tree.clear()
+    for data, cells, tip, color in rows:
+        item = QTreeWidgetItem(tree, cells)
+        item.setData(0, Qt.UserRole, data)
+        for column in range(len(cells)):
+            item.setToolTip(column, tip)
+            item.setForeground(column, QColor(color))
+        if data == current:
+            tree.setCurrentItem(item)
+    for column in range(tree.columnCount() - 1):
+        tree.resizeColumnToContents(column)
+    tree.verticalScrollBar().setValue(scroll)
+
+
+class ManageDialog(QDialog):
+    """Routines, built-in checks and every result. window: the main window, which does what is asked for here."""
+
+    def __init__(self, window, repos, repo, kinds):
+        super().__init__(window)
+        self.window = window
+        self.shown = None  # what the tables were built from
+        self.setWindowTitle("Watch")
+        self.resize(860, 520)
+        self.tabs = QTabWidget()
+
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        self.routines = table(["Routine", "Repository", "Type", "Runs", "State"])
+        self.routines.itemDoubleClicked.connect(lambda *_: self.edit())
+        self.routines.itemChanged.connect(self.tick)
+        self.routines.currentItemChanged.connect(lambda *_: self.enable())
+        lay.addWidget(QLabel("Your own checks. Untick one to stop it from running on schedule."))
+        lay.addWidget(self.routines)
+        row = QHBoxLayout()
+        self.actions = {}
+        for label, act in (("Add…", lambda: window.edit_routine(None, self)), ("Edit…", self.edit),
+                           ("Run now", lambda: window.run_now(self.number())),
+                           ("Stop", lambda: window.stop_routine(self.number())),
+                           ("Delete…", lambda: window.delete_routine(self.number(), self))):
+            button = self.actions[label] = QPushButton(label, autoDefault=False)
+            button.clicked.connect(lambda _=False, act=act: (act(), self.load(), self.enable()))
+            row.addWidget(button)
+        row.addStretch()
+        lay.addLayout(row)
+        self.tabs.addTab(page, "Routines")
+
+        page = QWidget()
+        form = QFormLayout(page)
+        form.addRow(QLabel("The app looks at each session's worktree with git and gh, without starting Claude.",
+                           wordWrap=True))
+        self.on = QCheckBox("Check the sessions' worktrees", checked=window.watch_on())
+        self.minutes = QSpinBox(minimum=1, maximum=24 * 60, value=window.watch_minutes(), suffix=" minutes")
+        self.repo = QComboBox()
+        for label, each in repos:
+            self.repo.addItem(label, each)
+        self.repo.setCurrentIndex(max(0, self.repo.findData(repo)))
+        form.addRow("", self.on)
+        form.addRow("Every", self.minutes)
+        form.addRow("Repository", self.repo)
+        self.kinds = {}
+        for kind, label in kinds.items():
+            box = self.kinds[kind] = QCheckBox(label)
+            box.toggled.connect(lambda on, kind=kind: self.repo.count() and window.set_kind(self.repo.currentData(),
+                                                                                        kind, on))
+            form.addRow("Look for" if len(self.kinds) == 1 else "", box)
+        form.addRow("", QLabel("CI and review comments need the gh CLI, signed in."))
+        form.addRow("", QPushButton("Check now", clicked=lambda: window.check_now(), autoDefault=False))
+        self.on.toggled.connect(window.set_watch_on)
+        self.minutes.valueChanged.connect(window.set_watch_minutes)
+        self.repo.currentIndexChanged.connect(lambda _: self.show_kinds())
+        self.show_kinds()
+        self.tabs.addTab(page, "Built-in checks")
+
+        self.results = table(["Repository", "What", "Where", "When", "Result"])
+        self.results.itemDoubleClicked.connect(
+            lambda item, _: window.open_row(item.data(0, Qt.UserRole), self))
+        self.tabs.addTab(self.results, "Results")
+
+        lay = QVBoxLayout(self)
+        lay.addWidget(self.tabs)
+        close = QPushButton("Close", clicked=self.accept, autoDefault=False)
+        lay.addWidget(close, 0, Qt.AlignRight)
+        self.load()
+        self.enable()
+
+    def show_kinds(self):
+        off = self.window.watch_off.get(self.repo.currentData(), [])
+        for kind, box in self.kinds.items():
+            box.blockSignals(True)
+            box.setChecked(kind not in off)
+            box.setEnabled(bool(self.repo.count()))
+            box.blockSignals(False)
+
+    def load(self):
+        now = time.time()
+        found = []
+        for routine in routines.load():
+            state, color = state_text(routine, routine["id"] in self.window.runner.running, now)
+            when = routine["at"] and f"daily {routine['at']}" or f"every {every(routine['minutes'])}"
+            cells = [routine["name"], os.path.basename(routine["repo"]),
+                     "Claude" if routine["kind"] == "claude" else "Command", when, state]
+            found.append((routine["id"], cells, routine["body"], color, routine["enabled"]))
+        results = self.window.watch_results()
+        if (found, results) == self.shown:
+            return
+        self.shown = found, results
+        self.routines.blockSignals(True)
+        fill(self.routines, [row[:4] for row in found])
+        for i, row in enumerate(found):
+            self.routines.topLevelItem(i).setCheckState(0, Qt.Checked if row[4] else Qt.Unchecked)
+        self.routines.resizeColumnToContents(0)
+        self.routines.blockSignals(False)
+        fill(self.results, [(r["data"], [os.path.basename(r["repo"]), r["what"], r["where"], r["when"], r["state"]],
+                             r["tip"], theme.current.red if r["bad"] else theme.current.text) for r in results])
+
+    def number(self):
+        item = self.routines.currentItem()
+        return item and item.data(0, Qt.UserRole)
+
+    def enable(self):
+        number = self.number()
+        running = number in self.window.runner.running
+        for label, button in self.actions.items():
+            button.setEnabled(label == "Add…" or bool(number) and (label != "Stop" or running)
+                              and (label != "Run now" or not running))
+
+    def edit(self):
+        if self.number():
+            self.window.edit_routine(self.number(), self)
+            self.load()
+
+    def tick(self, item, column):
+        self.window.enable_routine(item.data(0, Qt.UserRole), item.checkState(0) == Qt.Checked)
+        self.load()

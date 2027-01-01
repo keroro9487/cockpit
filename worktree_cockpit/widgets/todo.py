@@ -1,14 +1,14 @@
 """The to-do list of the left column."""
 import os
 
-from PySide6.QtCore import QEvent, QSize, Qt
+from PySide6.QtCore import QEvent, QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QKeySequence, QPainter, QPalette, QShortcut
-from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
+from PySide6.QtWidgets import (QAbstractItemView, QLineEdit, QListWidget, QListWidgetItem, QMenu,
                                QStyle, QStyledItemDelegate, QStyleOptionViewItem, QVBoxLayout, QWidget)
 
 from worktree_cockpit.cli import todo as cli_todo
 from worktree_cockpit.widgets import theme
-from worktree_cockpit.widgets.icons import star_icon, todo_icon
+from worktree_cockpit.widgets.icons import star_icon
 
 
 STAR_ROLE = Qt.UserRole + 1  # Qt.UserRole holds the task id
@@ -107,12 +107,11 @@ class TodoList(QListWidget):
 class TodoPanel(QWidget):
     """The to-do list of one repository: tick to finish, double-click to change, drag to reorder, click the star (or S), Del to delete."""
 
+    counted = Signal(int, str)  # how many tasks are still open, and the name of whose they are
+
     def __init__(self):
         super().__init__()
         self.repo = ""  # whose list is shown, as cli_todo.repo_of() names it
-        self.icon = QLabel()
-        self.title = QLabel("ToDo List", objectName="todoTitle")  # the tooltip says whose
-        self.left = QLabel(objectName="todoLeft")  # how many tasks are still open
         self.entry = QLineEdit(placeholderText="Add a task")
         self.entry.returnPressed.connect(self.add)
         self.list = TodoList()
@@ -126,24 +125,14 @@ class TodoPanel(QWidget):
                   activated=lambda: self.toggle_star(self.list.currentItem()))
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        head = QHBoxLayout()
-        head.addWidget(self.icon)
-        head.addWidget(self.title, 1)
-        head.addWidget(self.left)
-        lay.addLayout(head)
         lay.addWidget(self.entry)
         lay.addWidget(self.list)
-        self.draw_icon()
         self.load()
-
-    def draw_icon(self):
-        self.icon.setPixmap(todo_icon().pixmap(16, 16))
 
     def restyle(self):
         """Take on the current theme."""
         self.list.restyle()
         self.list.itemDelegate().draw_icons()
-        self.draw_icon()
         self.load()
 
     def set_repo(self, repo):
@@ -157,11 +146,10 @@ class TodoPanel(QWidget):
         """Show the file's tasks. Rows are reused, so this is safe inside the list's own signals."""
         if self.list.state() == QAbstractItemView.EditingState:  # would throw away what is being typed
             return
-        self.title.setToolTip(os.path.basename(self.repo) or "no repository")
         todos = cli_todo.tasks(self.repo)
         current = self.list.currentItem() and self.list.currentItem().data(Qt.UserRole)
         done = [t for t in todos if t["done"]]
-        self.left.setText(f"{len(todos) - len(done)} open")
+        self.counted.emit(len(todos) - len(done), os.path.basename(self.repo) or "no repository")
         rows = [t for t in todos if not t["done"]] + ([None] + done if done else [])  # None: the separator
         self.list.blockSignals(True)
         while self.list.count() > len(rows):

@@ -57,15 +57,17 @@ cd cockpit
   once its Claude is idle; a branch that is done with offers **Remove session** instead. **Dismiss** hides the row until
   there is something new. Right-click a session to choose what its repository is watched for. CI and review comments need
   the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`; the rest needs only git.
-- **Watch** (tab beside the to-do list) shows what those checks found for every session, also what could not be
-  checked, and the routines. Double-click **Built-in checks** to turn them off, set how often they run and, for the
-  repository on screen, what they look for.
-- **Routines** (**Add routine** in the Watch tab) are your own checks of a repository: a shell command, where an exit
+- **Watch** (tab beside the to-do list) shows what needs you in the repository on screen: what those checks found or
+  could not check, and what your routines report. Click one to go to its session or read its output. **Manage…** opens
+  the routines, the settings of the built-in checks (on or off, how often, and what each repository is checked for)
+  and every result in every repository.
+- **Routines** (**Manage…** in the Watch tab) are your own checks of a repository: a shell command, where an exit
   code other than 0 means that it needs you, or a prompt for a headless Claude. Each runs every so many minutes or
   hours, or daily, in the repository folder or in each worktree. They run only while the app is open; missed runs are
   made up once. Nobody is asked during a Claude run: a tool that neither the routine nor your Claude settings allow is
   denied, and by default it only reads. A Claude routine that needs you or fails waits until you **Mark as seen** or
-  **Run now**. Double-click a folder's row for the output, and to open the Claude conversation.
+  **Run now**. The output window has **Give to Claude**, which sends it to the folder's session, and opens the
+  Claude conversation of a Claude routine.
 - **Terminal** opens a shell (PowerShell on Windows) in the session's worktree.
 - **Run** starts a command of the repository, in a tab of its own in the session's worktree. A repository has a list of
   commands, each with a name, such as `app` for `.\start.cmd -Restart` and `test` for `uv run pytest`. **Run** asks for

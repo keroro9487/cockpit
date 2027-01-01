@@ -106,12 +106,6 @@ def settings_icon():
     return line_icon(teeth + teeth[:1], hole)
 
 
-def todo_icon():
-    """Two ticked rows."""
-    return line_icon([(6, 16), (13, 23), (25, 9)], [(34, 17), (58, 17)],
-                     [(6, 46), (13, 53), (25, 39)], [(34, 47), (58, 47)])
-
-
 def compact_icon():
     """Two arrows pressing on a line."""
     return line_icon([(12, 32), (52, 32)],
