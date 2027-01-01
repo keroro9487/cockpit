@@ -366,20 +366,6 @@ def test_keys_move_between_sessions(two):
     assert window.current == "/tmp/a"
 
 
-def test_filter_hides_sessions_and_keys_skip_them(two):
-    window, status = two
-    status["/tmp/b"] = "waiting"
-    window.refresh()
-    window.filter.setText("needs B")
-    assert [window.list.item(i).isHidden() for i in range(3)] == [False, True, False]
-    for step, current in ((1, main_window.ASK), (1, "/tmp/b"), (1, main_window.ASK), (-1, "/tmp/b")):
-        window.step_session(step)
-        assert window.current == current
-    window.filter.clear()
-    window.step_session(-1)
-    assert window.current == "/tmp/a"
-
-
 def test_suggested_session_starts_once_without_asking(app, monkeypatch, tmp_path, capsys):
     repo = str(tmp_path / "work/fresh")
     subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)

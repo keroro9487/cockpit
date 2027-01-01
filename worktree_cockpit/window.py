@@ -12,7 +12,7 @@ import uuid
 from PySide6.QtCore import QEvent, QProcess, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QFontInfo, QKeySequence, QShortcut
 from PySide6.QtQuickWidgets import QQuickWidget
-from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter,
                                QStackedWidget, QTabBar, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
@@ -80,7 +80,8 @@ class Cockpit(QMainWindow):
                                 int(self.settings.value("font_size", 16)))
         family, size = Terminal.font_choice
         DiffView.font_choice = (family, int(self.settings.value("diff_font_size", size)))
-        GitPanel.font_size = int(self.settings.value("git_font_size", QFontInfo(QApplication.font()).pixelSize()))
+        pixels = QFontInfo(QApplication.font()).pixelSize()  # -1 where Qt finds no fonts: offscreen on Windows
+        GitPanel.font_size = int(self.settings.value("git_font_size", pixels if pixels > 0 else 12))
         self.events = {}  # session's worktree -> what watch.check() found there last
         # session's worktree -> keys of the events the user has seen to
         self.dismissed = json.loads(self.settings.value("dismissed", "{}"))
@@ -104,8 +105,6 @@ class Cockpit(QMainWindow):
         self.form.repo.currentIndexChanged.connect(lambda _: self.update_new_button())
         self.form.branch.currentTextChanged.connect(lambda _: self.update_new_button())
         self.form.branch.lineEdit().returnPressed.connect(self.start_from_form)
-        self.filter = QLineEdit(placeholderText="Filter sessions", clearButtonEnabled=True)
-        self.filter.textChanged.connect(self.apply_filter)
         self.new_dialog = QDialog(self, windowTitle="New Session")  # the form, out of the way until asked for
         self.new_dialog.setMinimumWidth(420)
         lay = QVBoxLayout(self.new_dialog)
@@ -126,7 +125,6 @@ class Cockpit(QMainWindow):
         lay = QVBoxLayout(left)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addLayout(title)
-        lay.addWidget(self.filter)
         lay.addWidget(self.list)
         self.remove_button = QPushButton(clicked=lambda: self.remove_finished(), autoDefault=False)
         self.remove_button.hide()
@@ -423,7 +421,6 @@ class Cockpit(QMainWindow):
     def go_to(self, repo, path, branch, _changed, _unpushed, session):
         """Show a row of the unfinished work. Looking at it starts no Claude."""
         if session:
-            self.filter.clear()
             self.select(session)
             return
         self.form.select_repo(repo)
@@ -574,7 +571,6 @@ class Cockpit(QMainWindow):
             item.setData(SessionDelegate.PROGRESS, progress)
             if progress:
                 item.setToolTip(f"{item.toolTip()}\nTasks: {progress}")
-        self.apply_filter()  # names and states change
         self.update_new_button()
         self.update_command_buttons()
         self.update_event_bar()
@@ -594,20 +590,10 @@ class Cockpit(QMainWindow):
                 QApplication.alert(self)  # does nothing while the window has the focus
         return age_label(time.monotonic() - since) if status else ""
 
-    def apply_filter(self):
-        """Show the sessions whose row or folder has every typed word."""
-        words = self.filter.text().lower().split()
-        for i in range(self.list.count()):
-            item = self.list.item(i)
-            text = f"{item.text()} {item.data(Qt.UserRole)}".lower()
-            item.setHidden(item.data(Qt.UserRole) != ASK and not all(word in text for word in words))
-
     def step_session(self, step):
-        rows = [i for i in range(self.list.count()) if not self.list.item(i).isHidden()]
-        if rows:
-            row = self.list.currentRow() if self.current else (-1 if step > 0 else self.list.count())
-            ahead = [i for i in rows[::step] if (i - row) * step > 0]
-            self.select(self.list.item((ahead or rows[::step])[0]).data(Qt.UserRole))
+        count = self.list.count()
+        row = self.list.currentRow() if self.current else (-1 if step > 0 else count)
+        self.select(self.list.item((row + step) % count).data(Qt.UserRole))
 
     def last_session(self):
         """Back to the session shown before this one; again returns."""
@@ -1124,7 +1110,6 @@ class Cockpit(QMainWindow):
             return
         self.sessions[path] = {"id": str(uuid.uuid4()), "name": f"{os.path.basename(repo)}:{branch or branch_of(repo)}"}
         self.save()
-        self.filter.clear()  # the new session must be visible
         self.form.branch.setCurrentText("")  # not before: after an error it is there to correct
         self.refresh()
         self.select(path, prompt)
