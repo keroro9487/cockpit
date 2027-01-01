@@ -21,7 +21,7 @@ from worktree_cockpit.widgets import todo as todo_panel
 
 
 @pytest.fixture(autouse=True)
-def state(monkeypatch, tmp_path):
+def isolated(monkeypatch, tmp_path):
     """Keep the tests away from the real settings, requests and repository list."""
 
     class Ini(QSettings):  # QSettings.setPath() cannot move the Windows registry
