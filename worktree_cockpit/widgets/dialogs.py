@@ -4,7 +4,7 @@ import os
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QFontInfo
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFontComboBox, QFormLayout,
-                               QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton, QSpinBox,
+                               QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton, QSlider, QSpinBox,
                                QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from worktree_cockpit.sessions import ASK_DIR, COMMIT_MODELS
@@ -143,11 +143,13 @@ class RemoveDialog(QDialog):
 
 
 class PathEdit(QWidget):
-    """A line for a path, with a Browse button and an optional hint below. For a command, the file picked is quoted."""
+    """A line for a path, with a Browse button and an optional hint below. For a command, the file picked is quoted.
+    With files, a file dialog filter, a file is picked; else a folder.
+    """
 
-    def __init__(self, value, placeholder, command=False, hint=""):
+    def __init__(self, value, placeholder, command=False, hint="", files=""):
         super().__init__()
-        self.command = command
+        self.command, self.files = command, files
         self.line = QLineEdit(value, placeholderText=placeholder, minimumWidth=360)
         row = QHBoxLayout()
         row.addWidget(self.line, 1)
@@ -163,7 +165,9 @@ class PathEdit(QWidget):
 
     def browse(self):
         start = self.line.text() or os.path.expanduser("~")
-        if self.command:
+        if self.files:
+            path = QFileDialog.getOpenFileName(self, "File", start, self.files)[0]
+        elif self.command:
             path = QFileDialog.getOpenFileName(self, "Program")[0]
             path = path and f'"{path}"'
         else:
@@ -181,12 +185,12 @@ class PathEdit(QWidget):
 class SettingsDialog(QDialog):
     """The theme, the code font and the font sizes, the model of AI Commit, the folders, the diff tool and
     whether Claude has its task list.
-    changed(family, size, diff_size, git_size) is called on every font change and themed(name) on every theme picked,
-    to preview them.
+    changed(family, size, diff_size, git_size) is called on every font change, themed(name) on every theme picked and
+    pictured(path, opacity) on every change of the terminal's background image, to preview them.
     """
 
     def __init__(self, parent, family, size, diff_size, git_size, changed, commit_model, paths, theme_name, themed,
-                 task_list=False):
+                 task_list=False, picture=("", 20), pictured=None):
         super().__init__(parent)
         self.setWindowTitle("Settings")
         self.theme = QComboBox()
@@ -202,6 +206,10 @@ class SettingsDialog(QDialog):
         self.diff_size.setToolTip("The diff and the commit message")
         self.git_size = QSpinBox(minimum=MIN_FONT_SIZE, maximum=MAX_FONT_SIZE, value=git_size, suffix=" px")
         self.git_size.setToolTip("The log, the file list and the rest of the git pane")
+        self.image = PathEdit(picture[0], "None", files="Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp)")
+        self.image.line.setClearButtonEnabled(True)
+        self.opacity = QSlider(Qt.Horizontal, minimum=5, maximum=100, value=picture[1])
+        self.opacity.setToolTip("How strongly the image shows behind the text")
         self.commit_model = QComboBox()
         self.commit_model.addItem("Same as the chat", "")
         for model in COMMIT_MODELS:
@@ -225,7 +233,8 @@ class SettingsDialog(QDialog):
         buttons.rejected.connect(self.reject)
         sections = (("Appearance", (("Theme", self.theme), ("Code font", self.family), ("Terminal font size", self.size),
                                     ("Diff font size", self.diff_size),
-                                    ("Git pane font size", self.git_size))),
+                                    ("Git pane font size", self.git_size),
+                                    ("Terminal background", self.image), ("Image opacity", self.opacity))),
                     ("Folders", (("Create worktrees in", self.paths["worktree_dir"]),
                                  ("Run Ask session in", self.paths["ask_dir"]))),
                     ("Git", (("Diff tool", self.paths["diff_tool"]), ("AI Commit model", self.commit_model))),
@@ -247,6 +256,12 @@ class SettingsDialog(QDialog):
         for signal_ in (self.family.currentFontChanged, self.size.valueChanged, self.diff_size.valueChanged,
                         self.git_size.valueChanged):
             signal_.connect(lambda _: changed(*self.choice()))
+        if pictured:
+            for signal_ in (self.image.line.textChanged, self.opacity.valueChanged):
+                signal_.connect(lambda _: pictured(*self.picture()))
+
+    def picture(self):
+        return self.image.value(), self.opacity.value()
 
     def choice(self):
         return self.family.currentFont().family(), self.size.value(), self.diff_size.value(), self.git_size.value()

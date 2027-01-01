@@ -1,21 +1,31 @@
 <!doctype html>
 <meta charset="utf-8">
 <link rel="stylesheet" href="xterm/xterm.css">
-<style>html,body,#t{margin:0;height:100%}</style>
+<style>
+  html,body,#t{margin:0;height:100%}
+  #picture{position:fixed;inset:0;background:center/cover no-repeat}
+  #t{position:relative}  /* over the picture */
+  .xterm .xterm-viewport{background-color:transparent !important}  /* xterm.css makes it black */
+</style>
+<div id="picture"></div>
 <div id="t"></div>
 <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
 <script src="xterm/xterm.js"></script>
 <script src="xterm/addon-fit.js"></script>
 <script src="xterm/addon-webgl.js"></script>
 <script>
-const term = new Terminal({fontFamily: "monospace", fontSize: 16});
+const term = new Terminal({fontFamily: "monospace", fontSize: 16, allowTransparency: true});
 const fit = new FitAddon.FitAddon();
 term.loadAddon(fit);
 term.open(document.getElementById("t"));
 // called by the app once the page is there, and when the theme changes
-function setTheme(theme) {
-  term.options.theme = theme;
+function setTheme(theme, image, opacity) {
+  // with a picture, the terminal lets it through: its background is the theme's with alpha 0
+  term.options.theme = image ? {...theme, background: theme.background + "00"} : theme;
   document.body.style.background = theme.background;
+  const picture = document.getElementById("picture").style;
+  picture.backgroundImage = image ? `url("${image}")` : "";
+  picture.opacity = opacity / 100;
 }
 // called by the app, also while the terminal is running
 function setFont(family, size) {

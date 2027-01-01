@@ -79,6 +79,8 @@ class Cockpit(QMainWindow):
         self.finder = Background(self)  # looks for unfinished work when the list is asked for
         Terminal.font_choice = (self.settings.value("font_family", DEFAULT_FONT),
                                 int(self.settings.value("font_size", 16)))
+        Terminal.picture_choice = (self.settings.value("terminal_image", ""),
+                                   int(self.settings.value("terminal_image_opacity", 20)))
         family, size = Terminal.font_choice
         DiffView.font_choice = (family, int(self.settings.value("diff_font_size", size)))
         pixels = QFontInfo(QApplication.font()).pixelSize()  # -1 where Qt finds no fonts: offscreen on Windows
@@ -252,8 +254,10 @@ class Cockpit(QMainWindow):
         before = (*Terminal.font_choice, DiffView.font_choice[1], GitPanel.font_size)
         paths = {key: self.settings.value(key, "") for key in ("worktree_dir", "ask_dir", "diff_tool")}
         chosen = self.settings.value("theme", theme.DEFAULT)
+        picture = Terminal.picture_choice
         dialog = SettingsDialog(self, *before, self.set_font, self.settings.value("commit_model", ""), paths, chosen,
-                                self.set_theme, self.settings.value("task_list", False, type=bool))
+                                self.set_theme, self.settings.value("task_list", False, type=bool),
+                                picture, self.set_picture)
         if dialog.exec() == QDialog.Accepted:
             self.set_font(*dialog.choice())
             for key, value in zip(("font_family", "font_size", "diff_font_size", "git_font_size"), dialog.choice()):
@@ -263,9 +267,13 @@ class Cockpit(QMainWindow):
             for key, edit in dialog.paths.items():
                 self.settings.setValue(key, edit.value())
             self.settings.setValue("theme", dialog.theme.currentText())
+            self.set_picture(*dialog.picture())
+            for key, value in zip(("terminal_image", "terminal_image_opacity"), dialog.picture()):
+                self.settings.setValue(key, value)
             self.apply_paths()
         else:
             self.set_font(*before)
+            self.set_picture(*picture)
             if dialog.theme.currentText() != chosen:  # it was previewed
                 self.set_theme(chosen)
 
@@ -284,6 +292,11 @@ class Cockpit(QMainWindow):
         self.refresh()  # the session rows
         self.todos.restyle()
         self.git.restyle()
+        for terminal in self.findChildren(Terminal):
+            terminal.apply_theme()
+
+    def set_picture(self, path, opacity):
+        Terminal.picture_choice = (path, opacity)
         for terminal in self.findChildren(Terminal):
             terminal.apply_theme()
 

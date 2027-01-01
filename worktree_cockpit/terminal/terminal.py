@@ -109,6 +109,8 @@ class Pty(QObject):
 class Terminal(QWebEngineView):
     font_choice = (DEFAULT_FONT, 16)  # family, size in pixels; the same for all terminals
 
+    picture_choice = ("", 20)  # image file behind the text, opacity in percent; the same for all terminals
+
     def __init__(self, cwd, argv):
         super().__init__()
         self.pty = Pty(cwd, argv, self)
@@ -122,7 +124,10 @@ class Terminal(QWebEngineView):
 
     def apply_theme(self):
         self.page().setBackgroundColor(QColor(theme.current.window))  # no white flash before the page is there
-        self.page().runJavaScript(f"window.setTheme && setTheme({json.dumps(theme.current.terminal)})")
+        path, opacity = self.picture_choice
+        image = bytes(QUrl.fromLocalFile(path).toEncoded()).decode() if path else ""
+        arguments = json.dumps([theme.current.terminal, image, opacity])
+        self.page().runJavaScript(f"window.setTheme && setTheme(...{arguments})")
 
     def apply_font(self):
         self.page().runJavaScript(f"setFont(...{json.dumps(self.font_choice)})")

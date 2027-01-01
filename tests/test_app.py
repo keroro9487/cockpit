@@ -566,6 +566,24 @@ def test_font_setting_is_kept_on_ok_and_restored_on_cancel(app, monkeypatch, tmp
     assert int(window.settings.value("git_font_size")) == 14
 
 
+def test_terminal_image_is_kept_on_ok_and_restored_on_cancel(app, monkeypatch, tmp_path):
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    monkeypatch.setattr(main_window.Terminal, "picture_choice", main_window.Terminal.picture_choice)
+    window = main_window.Cockpit()
+    for answer, name, opacity in ((main_window.QDialog.Accepted, "a.png", 35),
+                                  (main_window.QDialog.Rejected, "b.png", 60)):
+        def fill(dialog, name=name, opacity=opacity, answer=answer):
+            dialog.image.line.setText(str(tmp_path / name))
+            dialog.opacity.setValue(opacity)
+            return answer
+
+        monkeypatch.setattr(main_window.SettingsDialog, "exec", fill)
+        window.edit_settings()
+    assert main_window.Terminal.picture_choice == (str(tmp_path / "a.png"), 35)
+    assert window.settings.value("terminal_image") == str(tmp_path / "a.png")
+    assert int(window.settings.value("terminal_image_opacity")) == 35
+
+
 def test_ctrl_wheel_changes_the_font_of_the_pane_under_the_mouse(app, monkeypatch):
     monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
     monkeypatch.setattr(main_window.Terminal, "font_choice", ("Consolas", 16))
