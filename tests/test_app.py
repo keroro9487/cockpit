@@ -134,10 +134,10 @@ def test_header_follows_a_branch_switch_in_the_background(app, monkeypatch, tmp_
     window.sessions = {repo: {"id": "1", "name": "A"}}
     window.current = repo
     window.follow(repo)
-    assert "fresh  ⎇ main" in window.header.text()
+    assert window.header.text() == "fresh:main"
     subprocess.run(["git", "-C", repo, "symbolic-ref", "HEAD", "refs/heads/other"], check=True)
     window.refresh()
-    wait_for(app, lambda: "⎇ other" in window.header.text())
+    wait_for(app, lambda: window.header.text() == "fresh:other")
 
 
 def test_a_late_background_answer_does_not_undo_a_newer_one(app, monkeypatch, tmp_path):
@@ -154,7 +154,23 @@ def test_a_late_background_answer_does_not_undo_a_newer_one(app, monkeypatch, tm
     window.follow(repo)
     then, found = late[0]
     then(found)
-    assert "⎇ other" in window.header.text()
+    assert window.header.text() == "fresh:other"
+
+
+def test_header_warns_while_claude_is_in_another_checkout(app, monkeypatch, tmp_path):
+    home, other = str(tmp_path / "home"), str(tmp_path / "other")
+    for repo in (home, other):
+        subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+    os.mkdir(os.path.join(home, "sub"))
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    window = main_window.Cockpit()
+    window.sessions = {home: {"id": "1", "name": "A"}}
+    window.current = home
+    for cwd, text in ((os.path.join(home, "sub"), "home:main"), (other, "home:main   \u26a0 now in other:main"),
+                      (home, "home:main")):
+        monkeypatch.setattr(window, "live", lambda path, cwd=cwd: {"cwd": cwd})
+        window.follow(home)
+        assert window.header.text() == text
 
 
 def test_uncaught_errors_are_logged_and_told_only_at_startup(monkeypatch):

@@ -76,8 +76,8 @@ class SessionDelegate(QStyledItemDelegate):
 
 
 class Header(QLabel):
-    """Project and branch as chips, then the session's name, over a line in the session's color.
-    With no session it is a plain label."""
+    """The session's own repository:branch over a line in its color, and a warning chip while its Claude is
+    somewhere else. With no session it is a plain label."""
 
     def __init__(self, text):
         super().__init__(text)
@@ -86,36 +86,39 @@ class Header(QLabel):
         self.setContentsMargins(10, 0, 0, 0)
         self.hint, self.session = text, None
 
-    def show_session(self, project, branch, name, color):
-        self.session = project, branch, name, color
-        self.setText(f"{project}  ⎇ {branch}   —   {name}")  # what a screen reader gets
+    def show_session(self, home, color, away="", where=""):
+        """home and away are repository:branch; where is the folder of away."""
+        self.session = home, color, away
+        self.setText(f"{home}   {away}" if away else home)  # what a screen reader gets
+        self.setToolTip(f"{where}\nThe git pane on the right shows this place." if away else "")
         self.update()
 
     def clear_session(self, text=""):
         self.session = None
+        self.setToolTip("")
         self.setText(text or self.hint)
 
     def paintEvent(self, event):
         if not self.session:
             return super().paintEvent(event)
-        project, branch, name, color = self.session
+        home, color, away = self.session
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.fillRect(0, self.height() - 2, self.width(), 2, QColor(color))
-        bold = QFont(self.font())
-        bold.setBold(True)
-        x, height = 8, QFontMetrics(bold).height() + 8
+        metrics = QFontMetrics(self.font())
+        height = metrics.height() + 8
         top = (self.height() - 2 - height) // 2
-        for text, font in ((project, bold), (f"⎇ {branch}", self.font())):
-            box = QRect(x, top, min(QFontMetrics(font).horizontalAdvance(text) + 18, self.width() - x), height)
-            painter.setPen(QColor(theme.current.border))
-            painter.setBrush(QColor(theme.current.raised))
-            painter.drawRoundedRect(box, 6, 6)
-            painter.setPen(QColor(theme.current.text))
-            painter.setFont(font)
-            painter.drawText(box, Qt.AlignCenter, QFontMetrics(font).elidedText(text, Qt.ElideRight, box.width() - 10))
-            x = box.right() + 8
-        rest = QRect(x + 4, top, max(0, self.width() - x - 8), height)
+        width = min(metrics.horizontalAdvance(home), max(0, self.width() - 10))
         painter.setPen(QColor(theme.current.muted))
-        painter.setFont(self.font())
-        painter.drawText(rest, Qt.AlignVCenter, QFontMetrics(self.font()).elidedText(name, Qt.ElideRight, rest.width()))
+        painter.drawText(QRect(10, top, width, height), Qt.AlignVCenter,
+                         metrics.elidedText(home, Qt.ElideRight, width))
+        if not away:
+            return
+        fill, edge, ink, _ = theme.current.refs["tag"]
+        x = 10 + width + 14
+        box = QRect(x, top, max(0, min(metrics.horizontalAdvance(away) + 20, self.width() - x)), height)
+        painter.setPen(QColor(edge))
+        painter.setBrush(QColor(fill))
+        painter.drawRoundedRect(box, 6, 6)
+        painter.setPen(QColor(ink))
+        painter.drawText(box, Qt.AlignCenter, metrics.elidedText(away, Qt.ElideRight, box.width() - 12))

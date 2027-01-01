@@ -720,7 +720,7 @@ class Cockpit(QMainWindow):
         self.show_session(None)
         self.git.set_repo(path)
         self.todos.set_repo(cli_todo.repo_of(repo))
-        self.header.show_session(os.path.basename(repo), branch, "no session", session_color(path))
+        self.header.show_session(f"{os.path.basename(repo)}:{branch} (no session)", session_color(path))
         if path != repo:  # the form takes a branch for a worktree; the repository folder is the one without
             self.form.branch.setCurrentText(branch)
 
@@ -1275,21 +1275,32 @@ class Cockpit(QMainWindow):
             self.followed += 1
         asked = self.followed
 
-        def look():
-            repo = checkout_of(cwd)
+        def real(folder):
+            return os.path.normcase(os.path.realpath(folder))
+
+        def label(repo, folder):
             if not repo:
-                return None, "no git", cwd
+                return f"{os.path.basename(folder)} (no git)"
             if repo not in self.mains:
                 self.mains[repo] = os.path.basename(main_checkout(repo) or repo)
-            return repo, branch_of(repo), self.mains[repo]
+            return f"{self.mains[repo]}:{branch_of(repo)}"
+
+        def look():
+            repo, home = checkout_of(cwd), checkout_of(path)
+            if repo or home:
+                moved = not (repo and home) or real(repo) != real(home)
+            else:
+                moved = not (real(cwd) + os.sep).startswith(real(path) + os.sep)
+            away = f"\u26a0 now in {label(repo, cwd)}" if moved else ""
+            return repo, label(home, path), away
 
         def show(found):
             # switched while git was running, perhaps away and back to a newer answer
             if asked != self.followed or path != self.current or path not in self.sessions:
                 return
-            repo, branch, name = found
+            repo, home, away = found
             self.git.set_repo(repo)
-            self.header.show_session(name, branch, self.sessions[path]["name"], session_color(path))
+            self.header.show_session(home, session_color(path), away, repo or cwd)
 
         if later:
             self.follower.run(look, show)
