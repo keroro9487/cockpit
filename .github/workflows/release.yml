@@ -1,9 +1,9 @@
-# Tests, builds and releases when a version tag such as v1.0.0 is pushed, and only then.
+# Tests, builds and releases every push to main. The version is major.minor from pyproject.toml and the run's number.
 name: Release
 
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
 
 permissions:
   contents: read
@@ -35,9 +35,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - name: Check that the tag is the project's version
-        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" pyproject.toml
+      - name: Set the version
+        run: |
+          base=$(sed -nE 's/^version = "([0-9]+\.[0-9]+)\..*/\1/p' pyproject.toml)
+          test -n "$base"
+          echo "VERSION=$base.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+      - run: sed -i "s/^version = .*/version = \"$VERSION\"/" pyproject.toml
       - run: uv build
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes --verify-tag
+      - run: gh release create "v$VERSION" dist/* --generate-notes --target "$GITHUB_SHA"
         env:
           GH_TOKEN: ${{ github.token }}
