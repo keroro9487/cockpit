@@ -118,6 +118,7 @@ def apply(app, name=DEFAULT):
         palette.setColor(role, QColor(color))
     for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
         palette.setColor(QPalette.Disabled, role, QColor(t.muted))
+    palette.setColor(QPalette.Disabled, QPalette.Highlight, QColor(t.border))  # a slider's filled part
     app.setPalette(palette)
     # or a setFont() on a pane stops at the pane: with a style sheet, its children would not inherit it
     app.setAttribute(Qt.AA_UseStyleSheetPropagationInWidgetStyles)

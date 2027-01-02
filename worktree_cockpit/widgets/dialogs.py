@@ -220,6 +220,18 @@ class SettingsDialog(QDialog):
         self.image.line.setClearButtonEnabled(True)
         self.opacity = QSlider(Qt.Horizontal, minimum=5, maximum=100, value=picture[1])
         self.opacity.setToolTip("How strongly the image shows behind the text")
+        background = QWidget()  # the image and its opacity, one setting
+        lay = QVBoxLayout(background)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.image)
+        opacity_row = QWidget()
+        row = QHBoxLayout(opacity_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(QLabel("Image opacity"))
+        row.addWidget(self.opacity, 1)
+        lay.addWidget(opacity_row)
+        opacity_row.setEnabled(bool(picture[0]))  # nothing to fade without an image
+        self.image.line.textChanged.connect(lambda text: opacity_row.setEnabled(bool(text.strip())))
         self.commit_model = model_box("Same as the chat", commit_model)
         self.commit_model.setToolTip("Commits in the background, on a copy of the conversation")
         self.task_model = model_box("Claude's default", task_model)
@@ -242,7 +254,7 @@ class SettingsDialog(QDialog):
         sections = (("Appearance", (("Theme", self.theme), ("Code font", self.family), ("Terminal font size", self.size),
                                     ("Diff font size", self.diff_size),
                                     ("Git pane font size", self.git_size),
-                                    ("Terminal background", self.image), ("Image opacity", self.opacity))),
+                                    ("Terminal background", background))),
                     ("Folders", (("Create worktrees in", self.paths["worktree_dir"]),
                                  ("Run Ask session in", self.paths["ask_dir"]))),
                     ("Git", (("Diff tool", self.paths["diff_tool"]), ("AI Commit model", self.commit_model))),

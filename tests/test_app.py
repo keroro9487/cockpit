@@ -702,6 +702,17 @@ def test_terminal_image_is_kept_on_ok_and_restored_on_cancel(app, monkeypatch, t
     assert int(window.settings.value("terminal_image_opacity")) == 35
 
 
+def test_image_opacity_is_enabled_only_with_an_image(app):
+    for image in ("", "a.png"):
+        dialog = main_window.SettingsDialog(None, "monospace", 14, 14, 14, None, "", {}, main_window.theme.NAMES[0], print,
+                                            picture=(image, 20))
+        assert dialog.opacity.isEnabled() == bool(image)
+        dialog.image.line.setText("b.png")
+        assert dialog.opacity.isEnabled()
+        dialog.image.line.clear()
+        assert not dialog.opacity.isEnabled()
+
+
 def test_ctrl_wheel_changes_the_font_of_the_pane_under_the_mouse(app, monkeypatch):
     monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
     monkeypatch.setattr(main_window.Terminal, "font_choice", ("Consolas", 16))
