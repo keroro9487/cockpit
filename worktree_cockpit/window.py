@@ -174,6 +174,7 @@ class Cockpit(QMainWindow):
         self.todos.accept.connect(self.accept_task)
         self.todos.stop.connect(self.stop_task)
         self.todos.start_now.connect(self.take_task)
+        self.todos.abandon.connect(self.abandon_task)
         self.todos.auto_of = lambda repo: repo not in self.auto_off
         self.todos.note_of = self.pickup_note
         self.todos.auto_changed.connect(self.set_auto)
@@ -1558,6 +1559,41 @@ class Cockpit(QMainWindow):
             if path == self.current:
                 self.show_session(path)  # the conversation again, at its prompt
         self.refresh()
+
+    def abandon_task(self, number):
+        """Ask, then delete a task that is given up on, with its session and that session's worktree and branch. Work
+        that is only on this machine stays on disk, as when a session is removed."""
+        task = next((t for t in cli_todo.load() if t["id"] == number), {})
+        path = task.get("session")
+        if not path:
+            return
+        there = path in self.sessions
+        delete = there and linked_worktree(path) and bool(unneeded(path))
+        if delete and self.deleter.busy:
+            self.statusBar().showMessage("Still deleting the last ones", 3000)
+            return
+        if not there:
+            what = "The task is deleted. Its session is gone already."
+        elif delete:
+            what = (f"The task and its session are deleted, and its Claude is stopped. So is the worktree\n{path}\nwith "
+                    "its local branch and ignored files such as .env. This cannot be undone.")
+        else:
+            what = (f"The task and its session are deleted, and its Claude is stopped. The worktree stays, as it has "
+                    f"work that is only on this machine, or is not one of its own:\n{path}")
+        if QMessageBox.question(self, "Abandon task", f"Abandon this task?\n\n{task['text']}\n\n{what}"
+                                ) != QMessageBox.Yes or there and not self.may_stop_run(path):
+            return
+        cli_todo.remove(number)
+        self.todos.load()
+        if path not in self.sessions:
+            return
+        doomed = {path: self.sessions[path]} if delete else {}  # to put back if the worktree cannot be deleted
+        self.stop_trees(path)
+        self.remove(path)
+        self.refresh()
+        if doomed:
+            self.look(self.deleter, "Deleting worktrees", lambda: self.delete_worktrees(doomed),
+                      lambda result: self.on_deleted(doomed, *result))
 
     def accept_task(self, number, confirm=True):
         """Rebase the branch of a task's session onto the main checkout and move that up to it, tick the task, and

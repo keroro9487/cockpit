@@ -2035,3 +2035,39 @@ def test_a_task_dragged_to_in_progress_gets_a_session_at_once(app, monkeypatch):
     app.processEvents()
     assert [args[2:] for args in asked] == [("fix", 1)]
     assert cli_todo.load()[0]["state"] == "starting"
+
+
+@pytest.mark.parametrize("unpushed", [False, True])
+def test_abandoning_a_task_removes_its_session_and_worktree(app, monkeypatch, tmp_path, unpushed):
+    monkeypatch.setattr(cli_new, "STATE", str(tmp_path / "state"))
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    main, tree = str(tmp_path / "repo"), str(tmp_path / "tree")
+
+    def run(*args, cwd=main):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True,
+                       capture_output=True)
+
+    run("init", "--bare", str(tmp_path / "origin"), cwd=str(tmp_path))
+    run("clone", str(tmp_path / "origin"), main, cwd=str(tmp_path))
+    run("commit", "--allow-empty", "-m", "first")
+    run("push", "origin", "HEAD")
+    run("worktree", "add", "-b", "work", tree)
+    if unpushed:
+        run("commit", "--allow-empty", "-m", "second", cwd=tree)
+    window = main_window.Cockpit()
+    window.sessions[tree] = {"id": "1", "name": "T", "task": 1}
+    window.refresh()
+    cli_todo.add("fix", "one")
+    cli_todo.update(1, state="ask", session=tree)
+    monkeypatch.setattr(window, "look", lambda worker, title, work, done: done(work()))
+    asked, reply = [], [main_window.QMessageBox.No]
+    monkeypatch.setattr(main_window.QMessageBox, "question", lambda *a: asked.append(a[2]) or reply[0])
+
+    window.todos.abandon.emit(1)
+    assert cli_todo.load() and tree in window.sessions and os.path.isdir(tree)
+    assert ("The worktree stays" in asked[0]) is unpushed
+
+    reply[0] = main_window.QMessageBox.Yes
+    window.todos.abandon.emit(1)
+    assert not cli_todo.load() and tree not in window.sessions
+    assert os.path.isdir(tree) is unpushed

@@ -291,6 +291,7 @@ class TodoPanel(QWidget):
     auto_changed = Signal(str, bool)  # whether the app may start the tasks of that repository by itself
     accept = Signal(int)  # take in the work of this task, which is ready to review
     stop = Signal(int)  # have Claude leave this task
+    abandon = Signal(int)  # give up on this task, and remove the session that has it
     start_now = Signal()  # a task was asked to start without waiting
 
     def __init__(self):
@@ -551,6 +552,8 @@ class TodoPanel(QWidget):
                     menu.addAction(GIVE).triggered.connect(lambda: self.give(number))
                 if state != "now":
                     menu.addAction("Start now").triggered.connect(lambda: self.give(number, now=True))
+            if task.get("session") and not done:
+                menu.addAction("Abandon…").triggered.connect(lambda: self.abandon.emit(number))
             # a card has no button for these
             menu.addAction(UNDO if done else DONE).triggered.connect(
                 lambda: (self.reopen if done else self.finish)(number))
