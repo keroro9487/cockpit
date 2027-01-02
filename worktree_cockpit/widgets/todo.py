@@ -15,6 +15,11 @@ from worktree_cockpit.widgets.icons import star_icon
 
 
 STAR_ROLE = Qt.UserRole + 1  # Qt.UserRole holds the task id
+STATE_ROLE = Qt.UserRole + 2  # the state of a task that was given to Claude, "" for any other
+STATES = {  # what its card says under the text, and in which color of the theme
+    "queued": ("Queued for Claude", "muted"), "starting": ("Starting…", "muted"),
+    "failed": ("Could not start", "red"), "working": ("Claude is working on it", "accent"),
+    "ask": ("Needs you (click)", "red"), "review": ("Ready to review (click)", "green")}
 AI_TOOL = "claude"
 # No tools, hooks or settings: the text may be pasted from anywhere
 AI_ARGS = ["-p", "--model", "haiku", "--safe-mode", "--tools", "", "--no-session-persistence", "--system-prompt",
@@ -43,6 +48,8 @@ class TodoDelegate(QStyledItemDelegate):
             option.features |= QStyleOptionViewItem.HasDecoration
             option.icon = self.icons[bool(index.data(STAR_ROLE))]
             option.decorationSize = QSize(16, 16)
+            if index.data(STATE_ROLE):  # a line for the state, which paint() draws in its color
+                option.text = f"{option.text}\u2028 "
 
     def paint(self, painter, option, index):
         if index.data(Qt.UserRole) is not None:
@@ -55,7 +62,10 @@ class TodoDelegate(QStyledItemDelegate):
             painter.setBrush(fill)
             painter.drawRoundedRect(option.rect.adjusted(2, 2, -2, -2), 6, 6)
             painter.restore()
-            return super().paint(painter, option, index)
+            super().paint(painter, option, index)
+            if index.data(STATE_ROLE):
+                self.paint_state(painter, option, index)
+            return
         painter.save()
         painter.setPen(QColor(theme.current.muted))
         text = painter.boundingRect(option.rect, Qt.AlignCenter, "Done")
@@ -63,6 +73,21 @@ class TodoDelegate(QStyledItemDelegate):
         y = option.rect.center().y()
         painter.drawLine(option.rect.left() + 4, y, text.left() - 6, y)
         painter.drawLine(text.right() + 6, y, option.rect.right() - 4, y)
+        painter.restore()
+
+    def paint_state(self, painter, option, index):
+        option = QStyleOptionViewItem(option)
+        self.initStyleOption(option, index)
+        style = option.widget.style()
+        area = style.subElementRect(QStyle.SE_ItemViewItemText, option, option.widget)
+        margin = style.pixelMetric(QStyle.PM_FocusFrameHMargin, None, option.widget) + 1  # as the style keeps
+        metrics = option.fontMetrics
+        text = metrics.boundingRect(0, 0, area.width() - 2 * margin, 10000, Qt.TextWordWrap, option.text)
+        bottom = area.center().y() + min(area.height(), text.height()) // 2  # the text is centered in its area
+        label, color = STATES[index.data(STATE_ROLE)]
+        painter.save()
+        painter.setPen(QColor(getattr(theme.current, color)))
+        painter.drawText(area.left() + margin, bottom - metrics.descent() + 1, label)
         painter.restore()
 
     def sizeHint(self, option, index):
@@ -81,6 +106,10 @@ class TodoDelegate(QStyledItemDelegate):
             if event.type() == QEvent.MouseButtonRelease:
                 self.panel.toggle_star(self.panel.list.itemFromIndex(index))
             return True  # a double click on the star must not start editing
+        if (event.type() == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton and index.data(STATE_ROLE)
+                and event.position().y() > option.rect.bottom() - option.fontMetrics.height() - 6):  # the state line
+            self.panel.open_task(index.data(Qt.UserRole))
+            return True
         return super().editorEvent(event, model, option, index)
 
 
@@ -117,7 +146,8 @@ class TodoPanel(QWidget):
     """The to-do list of one repository: tick to finish, double-click to change, drag to reorder, click the star (or S), Del to delete."""
 
     counted = Signal(int, str)  # how many tasks are still open, and the name of whose they are
-    start = Signal(str, int, str)  # a session is wanted for a task: its list, id and text
+    go = Signal(str)  # show the session in this folder
+    accept = Signal(int)  # take in the work of this task, which is ready to review
 
     def __init__(self):
         super().__init__()
@@ -182,7 +212,8 @@ class TodoPanel(QWidget):
             item = self.list.item(row) or QListWidgetItem(self.list)
             if todo is None:
                 item.setFlags(Qt.NoItemFlags)
-                for role in (Qt.UserRole, STAR_ROLE, Qt.CheckStateRole, Qt.BackgroundRole, Qt.ForegroundRole):
+                for role in (Qt.UserRole, STAR_ROLE, STATE_ROLE, Qt.CheckStateRole, Qt.BackgroundRole,
+                             Qt.ForegroundRole):
                     item.setData(role, None)
                 item.setText("")
                 continue
@@ -197,6 +228,8 @@ class TodoPanel(QWidget):
             star = todo.get("star", False)
             lit = star and not todo["done"]
             item.setData(STAR_ROLE, star)
+            item.setData(STATE_ROLE, "" if todo["done"] or todo.get("state") not in STATES else todo["state"])
+            item.setToolTip(todo.get("report", ""))
             item.setData(Qt.BackgroundRole, QColor(theme.current.star_bg) if lit else None)
             item.setData(Qt.ForegroundRole, QColor(theme.current.muted) if todo["done"]
                          else QColor(theme.current.star_text) if lit else None)
@@ -264,14 +297,55 @@ class TodoPanel(QWidget):
             cli_todo.remove(item.data(Qt.UserRole))
             self.load()
 
+    def open_task(self, number):
+        """Show the session of a task given to Claude, with its report or question if there is one."""
+        task = next((t for t in cli_todo.tasks(self.repo) if t["id"] == number), None)
+        if not task or not task.get("session"):  # still waiting to be started
+            return
+        self.go.emit(task["session"])
+        if task.get("state") not in ("ask", "review") or not task.get("report"):
+            return
+        title = "Claude asks" if task["state"] == "ask" else "Task report"
+        box = self.report = QMessageBox(QMessageBox.NoIcon, title, task["report"], QMessageBox.Close, self)
+        box.setTextFormat(Qt.PlainText)
+        box.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        box.setInformativeText(task["text"])
+        box.setWindowModality(Qt.NonModal)  # the session is there to answer in
+        if task["state"] == "review":
+            button = box.addButton("Accept", QMessageBox.AcceptRole)
+            button.setToolTip("Merge its branch, tick the task and delete the session and worktree. Nothing is pushed.")
+            button.clicked.connect(lambda: self.accept.emit(number))
+        box.show()
+
+    def give(self, number):
+        """Queue a task for Claude; the app starts a session for it as soon as it has a place."""
+        cli_todo.update(number, state="queued", session="", report="", was="")
+        self.load()
+
+    def reconnect(self, number):
+        """Follow the session of a task again, after Stop tracking."""
+        task = next((t for t in cli_todo.tasks(self.repo) if t["id"] == number), {})
+        cli_todo.update(number, state="review" if task.get("report") else "ask")
+        self.load()
+
     def menu(self, pos):
         item = self.list.itemAt(pos)
         number = item and item.data(Qt.UserRole)  # load() may reuse the row while the menu is open
         menu = QMenu(self)
         if number is not None:
-            repo, text = self.repo, item.text()
-            if repo and item.checkState() != Qt.Checked:
-                menu.addAction("Start a session…").triggered.connect(lambda: self.start.emit(repo, number, text))
+            state = item.data(STATE_ROLE)
+            task = next((t for t in cli_todo.tasks(self.repo) if t["id"] == number), {})
+            if state in ("working", "ask", "review"):
+                menu.addAction("Show report or session").triggered.connect(lambda: self.open_task(number))
+            if state == "review":
+                menu.addAction("Accept…").triggered.connect(lambda: self.accept.emit(number))
+            if state:
+                menu.addAction("Stop tracking").triggered.connect(  # the session and the report stay
+                    lambda: (cli_todo.update(number, state=""), self.load()))
+            if self.repo and state in ("", "failed") and item.checkState() != Qt.Checked:
+                if not state and task.get("session"):
+                    menu.addAction("Reconnect to its session").triggered.connect(lambda: self.reconnect(number))
+                menu.addAction("Give to Claude").triggered.connect(lambda: self.give(number))
             star = not item.data(STAR_ROLE)
             menu.addAction("Star" if star else "Unstar").triggered.connect(
                 lambda: (cli_todo.update(number, star=star), self.load()))

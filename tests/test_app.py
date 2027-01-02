@@ -236,28 +236,6 @@ def test_a_session_name_follows_the_checked_out_branch(tmp_path):
         assert sessions.current_name(own, repo) == own
 
 
-def test_a_session_is_started_for_a_task_of_the_todo_list(app, monkeypatch, tmp_path):
-    repo = str(tmp_path / "Fresh")
-    subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
-    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
-    sent = []
-    monkeypatch.setattr(main_window.Cockpit, "new_session", lambda self, *args: sent.append(args))
-    window = main_window.Cockpit()
-    window.form.add_repo(repo)
-    monkeypatch.setattr(window, "repos", lambda: [repo])
-
-    window.todos.start.emit(main_window.cli_todo.repo_of(repo), 3, "ABC-12 fix the login")
-    assert window.form.choice() == (repo, "ABC-12_fix_the_login")  # the repository as listed, not as the list names it
-    window.start_from_form()
-    assert sent == [(repo, "ABC-12_fix_the_login", "ABC-12 fix the login")]
-
-    window.todos.start.emit(main_window.cli_todo.repo_of(repo), 4, "修登入")
-    assert window.form.choice()[1] == "task-4"
-    window.new_dialog.reject()
-    window.open_new_session()  # a plain new session takes nothing over from the closed one
-    assert window.form.choice()[1] == "" and not window.first_message
-
-
 def test_an_existing_session_is_offered_instead_of_a_new_one(app, monkeypatch, tmp_path):
     repo = str(tmp_path / "fresh")
     subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
@@ -1415,3 +1393,125 @@ def test_a_task_is_written_with_ai(app, monkeypatch, tmp_path):
     app.processEvents()
     assert [t["text"] for t in cli_todo.tasks("one")] == ["Fix: the login breaks"]
     assert not cli_todo.tasks("two") and not panel.entry.text() and panel.ai.isEnabled()
+
+
+def test_a_task_given_to_claude_is_followed_to_its_report(app, monkeypatch, tmp_path):
+    monkeypatch.setattr(cli_new, "STATE", str(tmp_path))
+    cli_todo.add("fix the login", "one")
+    number = cli_todo.tasks("one")[0]["id"]
+    with pytest.raises(SystemExit):  # nobody gave it away
+        cli_todo.main(["report", str(number), "done"])
+
+    rules = main_window.claude_argv("x", "n", "hi", task=number)
+    assert f"report {number} " in " ".join(rules) and "Do not push" in " ".join(rules)
+
+    cli_todo.update(number, state="working", session="somewhere")
+    panel = todo_panel.TodoPanel()
+    panel.set_repo("one")
+    went = []
+    panel.go.connect(went.append)
+    panel.open_task(number)
+    assert went == ["somewhere"]
+
+    cli_todo.main(["ask", str(number), "A or B?"])
+    assert cli_todo.tasks("one")[0]["state"] == "ask"
+    cli_todo.main(["report", str(number), "Done: it\nTested: yes"])
+    panel.load()
+    item = panel.list.item(0)
+    assert item.data(todo_panel.STATE_ROLE) == "review" and item.text() == "fix the login"
+    panel.open_task(number)
+    assert panel.report.text() == "Done: it\nTested: yes"
+    panel.report.close()
+
+
+def test_queued_tasks_are_started_a_few_at_a_time(app, monkeypatch, tmp_path):
+    monkeypatch.setattr(cli_new, "STATE", str(tmp_path))
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    started = []
+    monkeypatch.setattr(main_window.Cockpit, "new_session", lambda self, *args, **kw: started.append(args))
+    repo = str(tmp_path / "repo")
+    subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+    for text in ("one", "two", "three", "an idea"):
+        cli_todo.add(text, cli_todo.repo_of(repo))
+    ids = [t["id"] for t in cli_todo.load()]
+    for number in ids[:3]:
+        cli_todo.update(number, state="queued")
+    cli_todo.update(ids[2], star=True)
+    window = main_window.Cockpit()
+    assert main_window.branch_for("ABC-12 fix the login", 3) == "ABC-12_fix_the_login"
+    assert main_window.branch_for("修登入", 4) == "task-4"
+
+    for _ in range(4):
+        window.take_task()
+    assert [args[2] for args in started] == ["three", "one"]  # the starred one first, and no more than two
+    window.task_failed(ids[2])
+    window.take_task()
+    assert [args[2] for args in started] == ["three", "one", "two"]
+
+
+def test_the_state_of_a_task_follows_its_session(app, monkeypatch, tmp_path):
+    monkeypatch.setattr(cli_new, "STATE", str(tmp_path))
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    window = main_window.Cockpit()
+    cli_todo.add("fix", "one")
+    number = cli_todo.tasks("one")[0]["id"]
+    cli_todo.update(number, state="working", session="here", was="")
+
+    def after(before, status):
+        window.follow_task("here", before, status)
+        return cli_todo.tasks("one")[0]["state"]
+
+    assert after("busy", "waiting") == "ask"  # a permission prompt
+    assert after("waiting", "busy") == "working"
+    assert after("busy", "idle") == "ask"  # it stopped without saying why
+    assert after("idle", "busy") == "working"
+    cli_todo.main(["report", str(number), "Done: it"])
+    assert after("busy", "idle") == "review"
+    assert after("idle", "busy") == "working"  # asked for more
+    assert after("busy", "idle") == "review"
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+def test_accepting_a_task_merges_and_cleans_up(app, monkeypatch, tmp_path, conflict):
+    monkeypatch.setattr(cli_new, "STATE", str(tmp_path / "state"))
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    monkeypatch.setattr(main_window.Cockpit, "look", lambda self, watcher, title, run, then: then(run()))
+    monkeypatch.setattr(main_window.QMessageBox, "question", lambda *a: main_window.QMessageBox.Yes)
+    warned = []
+    monkeypatch.setattr(main_window.QMessageBox, "warning", lambda *a: warned.append(a[2]))
+    repo, path = str(tmp_path / "repo"), os.path.realpath(tmp_path / "work")
+
+    def run(folder, *args):
+        subprocess.run(["git", "-C", folder, "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True)
+
+    def commit(folder, name, text):
+        with open(os.path.join(folder, name), "w") as f:
+            f.write(text)
+        run(folder, "add", name)
+        run(folder, "commit", "-qm", name)
+
+    subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+    run(repo, "config", "user.name", "t")
+    run(repo, "config", "user.email", "t@t")
+    commit(repo, "a", "a")
+    run(repo, "worktree", "add", "-qb", "task", path)
+    commit(path, "b", "theirs")
+    commit(repo, "b" if conflict else "c", "ours")
+
+    window = main_window.Cockpit()
+    window.sessions[path] = {"id": "x", "name": "repo:task"}
+    cli_todo.add("do b", "one")
+    number = cli_todo.tasks("one")[0]["id"]
+    cli_todo.update(number, state="review", session=path)
+    window.accept_task(number)
+
+    task = cli_todo.tasks("one")[0]
+    branches = subprocess.run(["git", "-C", repo, "branch", "--list", "task"], capture_output=True, check=True).stdout
+    if conflict:
+        assert warned and not task["done"] and task["state"] == "review"
+        assert os.path.isdir(path) and path in window.sessions and branches
+        with open(os.path.join(repo, "b")) as f:
+            assert f.read() == "ours"  # the merge was taken back
+    else:
+        assert not warned and task["done"] and os.path.isfile(os.path.join(repo, "b"))
+        assert not os.path.exists(path) and path not in window.sessions and not branches

@@ -138,6 +138,26 @@ def wait_unused(path):
     raise RuntimeError("another program is using the folder")
 
 
+def merge_branch(repo, branch):
+    """Merge branch into what repo has checked out. RuntimeError with git's message, and repo as it was, if that
+    does not go through."""
+    try:
+        git_run(repo, "merge", "--no-edit", branch)
+    except RuntimeError:
+        if git(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").strip():  # stopped at a conflict
+            git(repo, "merge", "--abort")
+        raise
+
+
+def delete_merged(path):
+    """Delete a linked worktree and its branch, once merge_branch() has taken the branch in: that it was not pushed
+    does not matter then. RuntimeError if git finds changes in the folder or commits that are not merged."""
+    main, branch = main_checkout(path), git(path, "symbolic-ref", "-q", "--short", "HEAD").strip()
+    wait_unused(path)
+    git_run(main, "worktree", "remove", path)
+    git_run(main, "branch", "-d", branch)
+
+
 def delete_worktree(path, merged_head=None):
     """Delete a linked worktree, and its local branch if no commit would be lost with it; merged_head is the last commit
     of a merged pull request of the branch. Returns why the branch was kept, else None; raises RuntimeError when the

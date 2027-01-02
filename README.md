@@ -23,8 +23,10 @@ new terminal.
 - **New session** (**+**): pick a repository and a branch. Claude runs in `<worktree folder>/<project>/<branch>`,
   or in the repository folder if the branch is empty.
 - **To-do list**: type a rough note and press **AI** (Ctrl+Enter), Claude shortens it into a task. Right-click a task,
-  **Start a session…**: the dialog is filled in with a branch name, and the task
-  is Claude's first message.
+  **Give to Claude**: a session does it in its own worktree, without pushing. Two such tasks run at a time, starred
+  ones first. The card shows its state: queued, working, needs you or ready to review. Click that line for the
+  session and its report. **Accept** merges its branch into the main checkout, ticks the task and deletes the
+  session and worktree. Nothing is pushed.
 - **Unfinished work** (hourglass): uncommitted and unpushed work of every repository used in the app (not stashes).
 - **Finished sessions** (branch merged, deleted or folder gone) are marked **can remove**; nothing is removed by
   itself. Removing can also delete the worktree and local branch. Worktrees with uncommitted or unpushed work are

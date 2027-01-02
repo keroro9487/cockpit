@@ -20,10 +20,11 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, 
 from worktree_cockpit import crash, routines, watch
 from worktree_cockpit.cli import new as cli_new
 from worktree_cockpit.cli import todo as cli_todo
-from worktree_cockpit.git.ops import (delete_worktree, linked_worktree, main_checkout,
+from worktree_cockpit.git.ops import (delete_merged, delete_worktree, git, linked_worktree, main_checkout,
+                                      merge_branch,
                                       unfinished, unneeded)
 from worktree_cockpit.git.pane import DiffView, GitPanel
-from worktree_cockpit.sessions import (ASK_DIR, COMMIT_PROMPT, COMMIT_TOOLS, age_label,
+from worktree_cockpit.sessions import (ASK_DIR, COMMIT_PROMPT, COMMIT_TOOLS, age_label, head_branch,
                       branch_of, checkout_for, checkout_of, claude_argv, current_name, has_transcript, last_prompt,
                       only_shell_running, session_color, task_progress,
                       run_argv, shell_argv, status_label, worktree_command)
@@ -44,6 +45,7 @@ from worktree_cockpit.widgets.todo import TodoPanel
 
 POLL_MS = 2000
 WATCH_MINUTES = 5  # unless set: how often a repository's worktrees are looked at: it fetches, and asks GitHub
+MAX_TASKS = 2  # queued tasks of the to-do lists that are worked on at once
 ASK = "ask"  # the key of the side chat's row, where a session's is its worktree (an absolute path)
 
 
@@ -122,9 +124,6 @@ class Cockpit(QMainWindow):
         self.new_dialog.setMinimumWidth(420)
         lay = QVBoxLayout(self.new_dialog)
         lay.addWidget(self.form)
-        self.first_message = ""  # what the dialog's session is told first, for a task of the to-do list
-        self.first_message_label = QLabel(wordWrap=True, textFormat=Qt.PlainText, visible=False)
-        lay.addWidget(self.first_message_label)
         lay.addWidget(self.new_button)
         title = QHBoxLayout()
         title.addWidget(QLabel("<b>Sessions</b>"), 1)
@@ -164,7 +163,13 @@ class Cockpit(QMainWindow):
         self.watch_panel.manage_button.hide()  # until its tab is the one shown
         self.lower.currentChanged.connect(lambda i: self.watch_panel.manage_button.setVisible(i == 1))
         self.todos.counted.connect(self.on_todos_counted)
-        self.todos.start.connect(self.start_task)
+        self.todos.go.connect(self.go_to_task)
+        self.todos.accept.connect(self.accept_task)
+        for task in cli_todo.load():
+            if task.get("state") == "starting":  # the app was closed meanwhile
+                cli_todo.update(task["id"], state="queued")
+            elif task.get("state") == "working":  # and its Claude with it: a click on the card resumes it
+                cli_todo.update(task["id"], state="ask")
         self.todos.load()
         column.addWidget(self.lower)
         column.setSizes([650, 350])
@@ -332,6 +337,7 @@ class Cockpit(QMainWindow):
         if self.lister.state() == QProcess.NotRunning:
             self.lister.start("claude", ["agents", "--json"])
         self.take_request()
+        self.take_task()
         self.todos.load()  # a Claude may have changed it
         self.watch()
         if self.runner.tick():
@@ -920,6 +926,7 @@ class Cockpit(QMainWindow):
         if status != before:
             since = time.monotonic()
             self.since[path] = status, since
+            self.follow_task(path, before, status)
             if status == "waiting" or before == "busy" and status in ("idle", "shell"):
                 QApplication.alert(self)  # does nothing while the window has the focus
         return age_label(time.monotonic() - since) if status else ""
@@ -970,6 +977,10 @@ class Cockpit(QMainWindow):
     def remove(self, path):
         self.drop_tabs(path)
         del self.sessions[path]
+        for task in cli_todo.load():
+            if task.get("session") == path and task.get("state") != "review":  # its report stays to be read
+                cli_todo.update(task["id"], state="", session="")
+        self.todos.load()
         self.events.pop(path, None)
         self.unknown.pop(path, None)
         if self.dismissed.pop(path, None):
@@ -1022,7 +1033,8 @@ class Cockpit(QMainWindow):
         folder = self.ask_folder() if path == ASK and not terminal else path
         if not terminal and folder and os.path.isdir(folder):
             conversation, name = (session["id"], session["name"]) if session else (self.ask_id, "ask")
-            argv = claude_argv(conversation, name, prompt, self.settings.value("worktree_dir", ""))
+            argv = claude_argv(conversation, name, prompt, self.settings.value("worktree_dir", ""),
+                               session.get("task") if session else None)
             terminal = self.terminals[path] = Terminal(folder, argv)
             if self.settings.value("task_list", False, type=bool):  # else it may have no task tools
                 terminal.pty.env["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = "1"
@@ -1398,39 +1410,120 @@ class Cockpit(QMainWindow):
         finally:
             self.asking = False
 
+    def take_task(self):
+        """Start a session for the next queued task of the to-do lists, starred ones first, while fewer than
+        MAX_TASKS are being worked on. A task that waits for an answer holds no place."""
+        if self.asking:
+            return
+        todos = [t for t in cli_todo.load() if not t["done"]]
+        busy = [t for t in todos if t.get("state") == "starting"
+                or t.get("state") == "working" and t.get("session") in self.sessions]
+        queued = sorted((t for t in todos if t.get("state") == "queued"), key=lambda t: not t.get("star"))
+        if len(busy) >= MAX_TASKS or not queued:
+            return
+        task = queued[0]
+        repo = next((r for r in self.repos() if cli_todo.repo_of(r) == task["repo"]), task["repo"])
+        branch = branch_for(task["text"], task["id"])
+        if git(repo, "for-each-ref", f"refs/heads/{branch}"):  # not into work that is there already
+            branch = f"{branch}_{task['id']}"
+        cli_todo.update(task["id"], state="starting")
+        self.asking = True  # as for a request: new_session() may ask for the folder or show an error
+        try:
+            self.new_session(repo, branch, task["text"], task["id"], background=True)
+        finally:
+            self.asking = False
+
+    def task_failed(self, task):
+        if task is not None:
+            cli_todo.update(task, state="failed")
+            self.todos.load()
+
     def update_new_button(self):
         repo, branch = self.form.choice()
         exists = bool(repo) and checkout_for(repo, branch) in self.sessions
         self.new_button.setText("Go to Session" if exists else "New Session")
 
     def open_new_session(self):
-        if self.first_message:  # left from a task whose dialog was closed
-            self.set_first_message("")
-            self.form.branch.setCurrentText("")
         self.new_dialog.open()
         self.form.branch.setFocus()
 
-    def set_first_message(self, text):
-        self.first_message = text
-        self.first_message_label.setText(f"Claude is told: {text}")
-        self.first_message_label.setVisible(bool(text))
+    def go_to_task(self, path):
+        """Show the session a task was given to."""
+        if path in self.sessions:
+            self.select(path)
+        else:
+            self.statusBar().showMessage("That session is no longer in the list", 5000)
 
-    def start_task(self, repo, number, text):
-        """The New Session dialog, filled in for a task of repo's to-do list."""
-        self.open_new_session()
-        self.form.select_repo(next((r for r in self.repos() if cli_todo.repo_of(r) == repo), repo))
-        self.form.branch.setCurrentText(branch_for(text, number))
-        self.set_first_message(text)
+    def accept_task(self, number):
+        """Merge the branch of a task's session into the main checkout, tick the task, and delete the session with
+        its worktree and branch. Nothing is removed unless the merge goes through."""
+        def refuse(why):
+            QMessageBox.warning(self, "Accept task", why)
+
+        task = next((t for t in cli_todo.load() if t["id"] == number), {})
+        path = task.get("session")
+        if path not in self.sessions or not linked_worktree(path):
+            return refuse("The session of this task, or its worktree, is gone.")
+        if self.working(path) or self.run_active(path):
+            return refuse("Something is still running in that worktree.")
+        if self.deleter.busy:
+            return refuse("Still deleting the last worktrees. Try again in a moment.")
+        main, branch = main_checkout(path), head_branch(path)
+        if not branch or git(path, "status", "--porcelain", "-uall").strip():
+            return refuse("The worktree has files that are not committed. Ask its session to commit them.")
+        into = head_branch(main) or "HEAD"
+        if QMessageBox.question(self, "Accept task", f"Merge {branch} into {into}, then delete the session, its "
+                                "worktree and the branch?\nNothing is pushed.") != QMessageBox.Yes:
+            return
+        try:
+            merge_branch(main, branch)
+        except RuntimeError as e:
+            return refuse(f"Could not merge {branch} into {into}, so nothing was changed:\n{e}")
+        cli_todo.update(number, done=True, state="", session="")
+        session = self.sessions[path]
+        self.stop_trees(path)
+        self.remove(path)
+        self.refresh()
+
+        def delete():
+            try:
+                delete_merged(path)
+            except (RuntimeError, OSError) as e:
+                return str(e)
+
+        def deleted(error):
+            if error:
+                self.sessions.setdefault(path, session)
+                self.save()
+                self.refresh()
+                refuse(f"{branch} is merged, but its worktree or branch could not be deleted:\n{error}")
+
+        self.look(self.deleter, "Deleting worktrees", delete, deleted)
+
+    def follow_task(self, path, before, status):
+        """Keep the state of the task given to the session in path in step with its Claude."""
+        task = next((t for t in cli_todo.load()
+                     if t.get("session") == path and t.get("state") in ("working", "ask", "review")), None)
+        if not task:
+            return
+        state, fields = task["state"], {}
+        if status == "busy" and state != "working":  # it was answered, or asked for more
+            fields = {"state": "working", "was": state, **({"report": ""} if state == "ask" else {})}
+        elif state == "working" and status == "waiting":
+            fields = {"state": "ask"}
+        elif state == "working" and before in ("busy", "waiting", "shell") and status in ("idle", "shell", None):
+            fields = {"state": "review" if task.get("was") == "review" else "ask"}  # it stopped without saying
+        if fields:
+            cli_todo.update(task["id"], **fields)
+            self.todos.load()
 
     def start_from_form(self):
         repo, branch = self.form.choice()
-        message = self.first_message
         if repo and not branch.startswith("-"):  # else it stays open, to correct
             self.new_dialog.accept()
-            self.set_first_message("")
-        self.new_session(repo, branch, message)
+        self.new_session(repo, branch)
 
-    def new_session(self, repo, branch, prompt=""):
+    def new_session(self, repo, branch, prompt="", task=None, background=False):
         if not repo or branch.startswith("-"):
             QMessageBox.warning(self, "New Session", "Choose a repository and a valid branch name.")
             return
@@ -1439,13 +1532,14 @@ class Cockpit(QMainWindow):
         self.form.add_repo(repo)  # a suggestion may name a new one
         path = checkout_for(repo, branch)
         if path:
-            self.start_claude(repo, branch, path, prompt)
+            self.start_claude(repo, branch, path, prompt, task, background)
             return
 
         folder = self.settings.value("worktree_dir", "")
         if not folder:
             folder = QFileDialog.getExistingDirectory(self, "Folder for new worktrees", os.path.expanduser("~"))
             if not folder:
+                self.task_failed(task)
                 return
             folder = os.path.normpath(folder)
             self.settings.setValue("worktree_dir", folder)
@@ -1453,17 +1547,19 @@ class Cockpit(QMainWindow):
 
         def created(code, out):
             if not code and os.path.isdir(path):
-                self.start_claude(repo, branch, path, prompt)
+                self.start_claude(repo, branch, path, prompt, task, background)
             else:
+                self.task_failed(task)
                 QMessageBox.warning(self, "New Session", f"Could not create the worktree:\n{out}")
 
         self.run("Creating worktree", repo, argv, created)
 
-    def start_claude(self, repo, branch, path, prompt):
+    def start_claude(self, repo, branch, path, prompt, task=None, background=False):
         path = os.path.realpath(path)
         if path in self.sessions:  # one session per worktree
             unsent = f"; not sent: {prompt}" if prompt else ""
             self.statusBar().showMessage(f"That worktree already has a session{unsent}")
+            self.task_failed(task)
             self.select(path)
             return
         def same(other):  # Windows paths differ in case and slashes
@@ -1471,12 +1567,22 @@ class Cockpit(QMainWindow):
 
         if any(e.get("cwd") and same(e["cwd"]) for e in self.others if e.get("pid")):
             QMessageBox.warning(self, "New Session", f"Claude already runs outside this app in\n{path}")
+            self.task_failed(task)
             return
         self.sessions[path] = {"id": str(uuid.uuid4()), "name": f"{os.path.basename(repo)}:{branch or branch_of(repo)}"}
+        if task is not None:
+            self.sessions[path]["task"] = task
+            cli_todo.update(task, state="working", session=path, report="", was="")
+            self.todos.load()
         self.save()
         self.form.branch.setCurrentText("")  # not before: after an error it is there to correct
         self.refresh()
-        self.select(path, prompt)
+        shown, focus = self.current, QApplication.focusWidget()
+        self.select(path, prompt)  # which starts its terminal
+        if background and shown and shown != path:  # nothing was asked for now: back to what was on screen
+            self.select(shown)
+            if focus:
+                focus.setFocus()
 
     def select(self, path, prompt=""):
         self.list.blockSignals(True)

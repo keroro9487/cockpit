@@ -214,7 +214,22 @@ def task_progress(session_id):
     return _task_lists[session_id].label()
 
 
-def claude_argv(session_id, name, prompt="", worktree_dir=""):
+# Added to the system prompt, so that it still holds after the session is resumed
+TASK_RULES = """
+This session was given task {id} of the to-do list to do by itself: the user is not watching. The first message is
+the task.
+
+- Decide by yourself whatever can be undone, and note what you assumed.
+- Do not push, do not delete anything that you did not make, and change nothing outside this worktree. Commit your
+  work on this branch.
+- When only the user can decide something, first finish everything that does not depend on it. Then run
+  `{todo} ask {id} "<the question, the choices and which you would take>"` and stop.
+- When the task is done, run `{todo} report {id} "<report>"`, with these headings, each short: Done, Tested (say
+  what was not), Assumed, For you to decide. Several lines are fine. Do not mark the task done: the user does that.
+"""
+
+
+def claude_argv(session_id, name, prompt="", worktree_dir="", task=None):
     """Resume the conversation if it has a transcript, else start one under that id."""
     how = "--resume" if has_transcript(session_id) else "--session-id"
     with open(os.path.join(HERE, "instructions.md"), encoding="utf-8") as f:
@@ -223,6 +238,8 @@ def claude_argv(session_id, name, prompt="", worktree_dir=""):
     instructions = instructions.replace("{notes}", cli_new.NOTES)
     worktrees_in = worktree_dir.replace("\\", "/") or "a folder the app asks the user for"
     instructions = instructions.replace("{worktrees}", worktrees_in)
+    if task is not None:
+        instructions += TASK_RULES.format(id=task, todo=script_command("cli/todo.py"))
     return ["claude", how, session_id, "--name", name, "--append-system-prompt", instructions,
             *(["--", prompt] if prompt else [])]
 

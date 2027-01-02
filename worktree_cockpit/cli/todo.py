@@ -98,6 +98,16 @@ def update(number, **fields):
     return bool(found)
 
 
+def hand_back(number, **fields):
+    """Set the state or report of a task that was given to Claude, of any repository. False if there is none: an
+    id is used again after its task is deleted, and the new one was not given to anybody."""
+    with changing() as todos:
+        found = [t for t in todos if t["id"] == number and t.get("state")]
+        for todo in found:
+            todo.update(fields)
+    return bool(found)
+
+
 def move(number, before):
     """Put a task in front of the task `before`, or at the end if that is None."""
     with changing() as todos:
@@ -122,7 +132,16 @@ def main(argv=None):
     edit = commands.add_parser("edit")
     edit.add_argument("id", type=int)
     edit.add_argument("text")
+    for name in ("report", "ask"):  # for the session a task was given to
+        command = commands.add_parser(name)
+        command.add_argument("id", type=int)
+        command.add_argument("text")
     args = parser.parse_args(argv)
+    if args.command in ("report", "ask"):
+        if not hand_back(args.id, state="review" if args.command == "report" else "ask", report=args.text.strip()):
+            sys.exit(f"task {args.id} was not given to Claude")
+        print("noted")
+        return
     repo = repo_of(os.getcwd())
     if args.command == "add":
         add(args.text, repo)
