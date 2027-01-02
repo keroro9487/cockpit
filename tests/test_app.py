@@ -1598,11 +1598,13 @@ def test_a_task_given_to_claude_is_followed_to_its_report(app, monkeypatch, tmp_
     item = panel.list.item(1)  # below the "In Progress" separator
     assert item.data(todo_panel.STATE_ROLE) == "review" and item.text() == "fix the login"
     panel.open_task(number)
-    assert panel.report.text() == "<p><b>Done:</b> it</p><p><b>Tested:</b> yes</p>"
+    head = lambda name, color: f'<b style="color:{getattr(todo_panel.theme.current, color)}">{name}:</b>'
+    assert panel.report.text() == f"<p>{head('Done', 'green')} it</p><p>{head('Tested', 'accent')} yes</p>"
     panel.report.close()
     # one line, as a session may send it; what is in it is no markup
     assert todo_panel.report_html("Done: <b> & it. Tested: not the UI。Check: click it. Assumed: a\nb") == (
-        "<p><b>Done:</b> &lt;b&gt; &amp; it.</p><p><b>Tested:</b> not the UI。</p><p><b>Check:</b> click it.</p><p><b>Assumed:</b> a<br>b</p>")
+        f"<p>{head('Done', 'green')} &lt;b&gt; &amp; it.</p><p>{head('Tested', 'accent')} not the UI。</p>"
+        f"<p>{head('Check', 'yellow')} click it.</p><p>{head('Assumed', 'purple')} a<br>b</p>")
     assert todo_panel.report_html("A or B?\n\nI would take A") == "<p>A or B?<br><br>I would take A</p>"
 
 
