@@ -38,7 +38,7 @@ from worktree_cockpit.widgets.icons import (app_icon, clear_icon, commit_icon, c
                                             restart_icon, run_icon, settings_icon,
                                             terminal_icon, unfinished_icon)
 from worktree_cockpit.widgets.routines import ManageDialog, RoutineDialog, WatchPanel
-from worktree_cockpit.widgets.session_form import SessionForm
+from worktree_cockpit.widgets.session_form import SessionForm, branch_for
 from worktree_cockpit.widgets.tasks import TaskStrip
 from worktree_cockpit.widgets.todo import TodoPanel
 
@@ -122,6 +122,9 @@ class Cockpit(QMainWindow):
         self.new_dialog.setMinimumWidth(420)
         lay = QVBoxLayout(self.new_dialog)
         lay.addWidget(self.form)
+        self.first_message = ""  # what the dialog's session is told first, for a task of the to-do list
+        self.first_message_label = QLabel(wordWrap=True, textFormat=Qt.PlainText, visible=False)
+        lay.addWidget(self.first_message_label)
         lay.addWidget(self.new_button)
         title = QHBoxLayout()
         title.addWidget(QLabel("<b>Sessions</b>"), 1)
@@ -161,6 +164,7 @@ class Cockpit(QMainWindow):
         self.watch_panel.manage_button.hide()  # until its tab is the one shown
         self.lower.currentChanged.connect(lambda i: self.watch_panel.manage_button.setVisible(i == 1))
         self.todos.counted.connect(self.on_todos_counted)
+        self.todos.start.connect(self.start_task)
         self.todos.load()
         column.addWidget(self.lower)
         column.setSizes([650, 350])
@@ -1400,14 +1404,31 @@ class Cockpit(QMainWindow):
         self.new_button.setText("Go to Session" if exists else "New Session")
 
     def open_new_session(self):
+        if self.first_message:  # left from a task whose dialog was closed
+            self.set_first_message("")
+            self.form.branch.setCurrentText("")
         self.new_dialog.open()
         self.form.branch.setFocus()
 
+    def set_first_message(self, text):
+        self.first_message = text
+        self.first_message_label.setText(f"Claude is told: {text}")
+        self.first_message_label.setVisible(bool(text))
+
+    def start_task(self, repo, number, text):
+        """The New Session dialog, filled in for a task of repo's to-do list."""
+        self.open_new_session()
+        self.form.select_repo(next((r for r in self.repos() if cli_todo.repo_of(r) == repo), repo))
+        self.form.branch.setCurrentText(branch_for(text, number))
+        self.set_first_message(text)
+
     def start_from_form(self):
         repo, branch = self.form.choice()
+        message = self.first_message
         if repo and not branch.startswith("-"):  # else it stays open, to correct
             self.new_dialog.accept()
-        self.new_session(repo, branch)
+            self.set_first_message("")
+        self.new_session(repo, branch, message)
 
     def new_session(self, repo, branch, prompt=""):
         if not repo or branch.startswith("-"):

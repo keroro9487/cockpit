@@ -236,6 +236,28 @@ def test_a_session_name_follows_the_checked_out_branch(tmp_path):
         assert sessions.current_name(own, repo) == own
 
 
+def test_a_session_is_started_for_a_task_of_the_todo_list(app, monkeypatch, tmp_path):
+    repo = str(tmp_path / "Fresh")
+    subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    sent = []
+    monkeypatch.setattr(main_window.Cockpit, "new_session", lambda self, *args: sent.append(args))
+    window = main_window.Cockpit()
+    window.form.add_repo(repo)
+    monkeypatch.setattr(window, "repos", lambda: [repo])
+
+    window.todos.start.emit(main_window.cli_todo.repo_of(repo), 3, "ABC-12 fix the login")
+    assert window.form.choice() == (repo, "ABC-12_fix_the_login")  # the repository as listed, not as the list names it
+    window.start_from_form()
+    assert sent == [(repo, "ABC-12_fix_the_login", "ABC-12 fix the login")]
+
+    window.todos.start.emit(main_window.cli_todo.repo_of(repo), 4, "修登入")
+    assert window.form.choice()[1] == "task-4"
+    window.new_dialog.reject()
+    window.open_new_session()  # a plain new session takes nothing over from the closed one
+    assert window.form.choice()[1] == "" and not window.first_message
+
+
 def test_an_existing_session_is_offered_instead_of_a_new_one(app, monkeypatch, tmp_path):
     repo = str(tmp_path / "fresh")
     subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)

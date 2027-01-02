@@ -1,10 +1,23 @@
 """The repository and branch fields of a new session."""
 import os
+import re
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QComboBox, QFileDialog, QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 
 from worktree_cockpit.git.ops import git, main_checkout
+
+
+def branch_for(text, number):
+    """A branch name for a task of the to-do list: its English words and numbers, so that a ticket key leads it if
+    it leads the task; else the task's number."""
+    name = ""
+    for word in re.findall(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*", text):
+        longer = f"{name}_{word}" if name else word
+        if len(longer) > 40:
+            break
+        name = longer
+    return name or f"task-{number}"
 
 
 class BranchBox(QComboBox):

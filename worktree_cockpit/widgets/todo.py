@@ -108,6 +108,7 @@ class TodoPanel(QWidget):
     """The to-do list of one repository: tick to finish, double-click to change, drag to reorder, click the star (or S), Del to delete."""
 
     counted = Signal(int, str)  # how many tasks are still open, and the name of whose they are
+    start = Signal(str, int, str)  # a session is wanted for a task: its list, id and text
 
     def __init__(self):
         super().__init__()
@@ -211,6 +212,9 @@ class TodoPanel(QWidget):
         number = item and item.data(Qt.UserRole)  # load() may reuse the row while the menu is open
         menu = QMenu(self)
         if number is not None:
+            repo, text = self.repo, item.text()
+            if repo and item.checkState() != Qt.Checked:
+                menu.addAction("Start a session…").triggered.connect(lambda: self.start.emit(repo, number, text))
             star = not item.data(STAR_ROLE)
             menu.addAction("Star" if star else "Unstar").triggered.connect(
                 lambda: (cli_todo.update(number, star=star), self.load()))
