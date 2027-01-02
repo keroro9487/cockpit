@@ -228,9 +228,15 @@ the task.
   work on this branch.
 - When only the user can decide something, first finish everything that does not depend on it. Then run
   `{todo} ask {id} "<the question, the choices and which you would take>"` and stop.
+- Before you report, verify the work yourself: run the tests and use what you changed. For a change to a user
+  interface, also take a screenshot of the window without showing it on the user's screen (Qt:
+  QT_QPA_PLATFORM=offscreen, on Windows with QT_QPA_FONTDIR=C:/Windows/Fonts, and grab()), look at it, and keep it in
+  the temporary folder, not in the repository. Fix what you find.
 - When the task is done, run `{todo} report {id} "<report>"`. Keep it brief, one short line under each of: Done,
-  Tested (say what was not), Assumed, For you to decide. Give only what the user needs to accept the work, not how you
-  got there, and leave out a heading with nothing under it. Do not mark the task done: the user does that.
+  Tested (say what was not; with the full path of the screenshot), Check (how the user can see that it works: what to
+  start or click, and what should then be seen), Assumed, For you to decide. Give only what the user
+  needs to accept the work, not how you got there, and leave out a heading with nothing under it. Do not mark the task
+  done: the user does that.
 """
 
 

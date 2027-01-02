@@ -872,6 +872,44 @@ def test_folders_saved_under_the_old_name_are_moved(monkeypatch, tmp_path):
     assert (tmp_path / ".local/state/worktree_cockpit/todos.json").read_text() == "[]" and not old.exists()
 
 
+def test_a_preview_and_the_scripts_of_its_sessions_keep_their_own_state(tmp_path):
+    daily = tmp_path / ".local/state/claude_cockpit"  # one under the old name is not taken over either
+    daily.mkdir(parents=True)
+    (daily / "todos.json").write_text("[]")
+    repo = str(tmp_path / "repo")
+    subprocess.run(["git", "init", "-q", repo], check=True)
+    env = {**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path), "WORKTREE_COCKPIT_PREVIEW": "1",
+           "PYTHONPATH": os.path.dirname(sessions.HERE)}
+
+    def run(*args):
+        return subprocess.run([sys.executable, *args], env=env, cwd=repo, check=True, capture_output=True,
+                              encoding="utf-8").stdout
+
+    run(os.path.join(sessions.HERE, "cli/todo.py"), "add", "try it")
+    run(os.path.join(sessions.HERE, "cli/new.py"), "--repo", repo, "--prompt", "hi")
+    state = tmp_path / ".local/state/worktree_cockpit_preview"
+    assert "try it" in (state / "todos.json").read_text() and len(list((state / "requests").iterdir())) == 1
+    title, settings, folder = run("-c", """if 1:
+        import sys
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication
+        from worktree_cockpit import rename, window
+        rename.move()
+        names = []
+        window.QSettings = lambda *given: names.append(given[0]) or QSettings("settings.ini", QSettings.IniFormat)
+        window.Cockpit.poll = lambda self: None
+        app = QApplication([])
+        window.carry_over_settings()
+        sys.stdout.reconfigure(encoding="utf-8")
+        print(window.Cockpit().windowTitle(), *set(names), window.ASK_DIR, sep="\\n", flush=True)
+        import os
+        os._exit(0)
+    """).splitlines()
+    assert "PREVIEW" in title and settings == "worktree_cockpit_preview" and settings in folder
+    assert [p.name for p in daily.parent.iterdir() if p != state] == ["claude_cockpit"]
+    assert (daily / "todos.json").read_text() == "[]"
+
+
 def test_unfinished_work_without_a_session_is_listed_and_shown(app, monkeypatch, tmp_path):
     def git(path, *args):
         subprocess.run(["git", "-C", path, "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True,
@@ -1522,6 +1560,7 @@ def test_a_task_given_to_claude_is_followed_to_its_report(app, monkeypatch, tmp_
 
     rules = main_window.claude_argv("x", "n", "hi", task=number)
     assert f"report {number} " in " ".join(rules) and "Do not push" in " ".join(rules)
+    assert "verify the work yourself" in " ".join(rules) and "Check (how the user" in " ".join(rules)
 
     cli_todo.update(number, state="working", session="somewhere")
     panel = todo_panel.TodoPanel()

@@ -10,14 +10,14 @@ import sys
 import time
 import uuid
 
-from PySide6.QtCore import QEvent, QProcess, QSettings, QSize, Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, QProcess, QProcessEnvironment, QSettings, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QFontInfo, QKeySequence, QShortcut
 from PySide6.QtQuickWidgets import QQuickWidget
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter,
                                QStackedWidget, QTabBar, QTabWidget, QTextEdit, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
-from worktree_cockpit import crash, routines, watch
+from worktree_cockpit import APP, PREVIEW, crash, routines, watch
 from worktree_cockpit.cli import new as cli_new
 from worktree_cockpit.cli import todo as cli_todo
 from worktree_cockpit.git.ops import (delete_merged, delete_worktree, git, git_run, is_ancestor, linked_worktree,
@@ -54,12 +54,12 @@ ASK = "ask"  # the key of the side chat's row, where a session's is its worktree
 class Cockpit(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Worktree Cockpit")
+        self.setWindowTitle("PREVIEW · Worktree Cockpit" if PREVIEW else "Worktree Cockpit")
         self.resize(1900, 1050)
         # The first terminal would have Qt close the window and make it anew, to draw it on the GPU: a flash.
         # With this in it, the window is made that way from the start
         QQuickWidget(self).hide()
-        self.settings = QSettings("worktree_cockpit", "cockpit")
+        self.settings = QSettings(APP, "cockpit")
         # worktree -> {"id": conversation, "name"}; one session per worktree, kept across restarts
         self.sessions = json.loads(self.settings.value("sessions", "{}"))
         self.others = []  # `claude agents --json`: every running Claude, ours among them
@@ -252,6 +252,9 @@ class Cockpit(QMainWindow):
         self.setContextMenuPolicy(Qt.NoContextMenu)  # a right click could hide the toolbar for good
 
         self.lister = QProcess(self)
+        environment = QProcessEnvironment.systemEnvironment()
+        environment.remove("CLAUDE_CODE_DISABLE_AGENT_VIEW")  # set in a tab of the app, where a preview is started
+        self.lister.setProcessEnvironment(environment)
         self.lister.finished.connect(self.on_listed)
         QTimer(self, interval=POLL_MS, timeout=self.poll).start()
         self.refresh()
@@ -1703,7 +1706,9 @@ class Cockpit(QMainWindow):
 
 def carry_over_settings():
     """Copy the settings saved under the app's old name, once."""
-    new = QSettings("worktree_cockpit", "cockpit")
+    if PREVIEW:  # starts with settings of its own
+        return
+    new = QSettings(APP, "cockpit")
     if not new.allKeys():
         old = QSettings("claude_cockpit", "cockpit")
         for key in old.allKeys():
@@ -1712,11 +1717,11 @@ def carry_over_settings():
 
 def main():
     if sys.platform == "win32":  # else the taskbar groups the window under Python, with Python's icon
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("worktree_cockpit.cockpit")
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(f"{APP}.cockpit")
     app = QApplication(sys.argv)
     app.setWindowIcon(app_icon())
     carry_over_settings()
-    theme.apply(app, QSettings("worktree_cockpit", "cockpit").value("theme", theme.DEFAULT))
+    theme.apply(app, QSettings(APP, "cockpit").value("theme", theme.DEFAULT))
     signal.signal(signal.SIGINT, lambda *_: app.quit())
     QTimer(app, interval=200, timeout=lambda: None).start()
     window = Cockpit()

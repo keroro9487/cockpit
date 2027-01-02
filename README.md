@@ -72,6 +72,17 @@ cd cockpit
 uv run --with pytest pytest   # tests
 ```
 
+### Preview
+
+`preview.bat` (Linux: `preview.sh`) runs a worktree's code beside the app in daily use, to try out a task's work before
+**Accept**. It uses the `.venv` of the main checkout. To have it on the **Run** button, save `.\preview.bat` (Linux:
+`./preview.sh`) once as a Run command of a session in this repository; later sessions are offered it too.
+
+The scripts set `WORKTREE_COCKPIT_PREVIEW=1`. The app then shows PREVIEW in its title and keeps its to-do lists, session
+requests, routines, log, notes and settings under `worktree_cockpit_preview` instead of `worktree_cockpit`, as do the
+Claude sessions it starts. It starts empty, and all previews share that state, so run one at a time. **Repositories,
+worktrees and branches are the real ones**: Accept or Remove in a preview changes them.
+
 Pull requests run the tests. Every push to `main` releases a new version.
 
 ## License

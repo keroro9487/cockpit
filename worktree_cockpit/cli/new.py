@@ -7,12 +7,16 @@ import subprocess
 import sys
 import time
 
+if not __package__:  # run by path, as a Claude does: import from the folder of the app package
+    sys.path[0] = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from worktree_cockpit import APP, PREVIEW
 
 
 def folder(base):
     """The app's folder under base: the one under its old name while that has not been moved."""
-    new, old = (os.path.expanduser(f"{base}/{name}") for name in ("worktree_cockpit", "claude_cockpit"))
-    return old if os.path.isdir(old) and not os.path.exists(new) else new
+    new, old = (os.path.expanduser(f"{base}/{name}") for name in (APP, "claude_cockpit"))
+    return old if not PREVIEW and os.path.isdir(old) and not os.path.exists(new) else new
 
 
 STATE = folder("~/.local/state")

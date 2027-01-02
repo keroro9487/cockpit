@@ -3,8 +3,12 @@
 Runs before app.cli.new is imported, which looks up where these folders are."""
 import os
 
+from worktree_cockpit import PREVIEW
+
 
 def move():
+    if PREVIEW:  # those folders belong to the app in daily use
+        return
     for base in ("~/.local/state", "~/.config"):
         old, new = (os.path.expanduser(f"{base}/{name}") for name in ("claude_cockpit", "worktree_cockpit"))
         if os.path.isdir(old) and not os.path.exists(new):
