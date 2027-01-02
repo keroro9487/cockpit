@@ -169,7 +169,8 @@ class WatchPanel(QWidget):
             item = QListWidgetItem(f"{'✖' if bad else '●'} {what}\n     {where}", self.list)
             item.setData(Qt.UserRole, data)
             item.setToolTip(tip)
-            item.setForeground(QColor(theme.current.red if bad else theme.current.text))
+            highlight(item.font(), item.setFont)
+            item.setForeground(QColor(theme.current.red if bad else theme.current.accent))
 
     def menu(self, pos):
         item = self.list.itemAt(pos)
@@ -181,6 +182,11 @@ class WatchPanel(QWidget):
             menu.exec(self.list.viewport().mapToGlobal(pos))
 
 
+def highlight(font, apply):
+    font.setBold(True)
+    apply(font)
+
+
 def table(columns):
     tree = QTreeWidget(rootIsDecorated=False)
     tree.setHeaderLabels(columns)
@@ -188,16 +194,18 @@ def table(columns):
 
 
 def fill(tree, rows):
-    """rows: (data, cells, tooltip, color) each. The selected row stays selected."""
+    """rows: (data, cells, tooltip, color, whether to highlight it) each. The selected row stays selected."""
     current = tree.currentItem() and tree.currentItem().data(0, Qt.UserRole)
     scroll = tree.verticalScrollBar().value()
     tree.clear()
-    for data, cells, tip, color in rows:
+    for data, cells, tip, color, strong in rows:
         item = QTreeWidgetItem(tree, cells)
         item.setData(0, Qt.UserRole, data)
         for column in range(len(cells)):
             item.setToolTip(column, tip)
             item.setForeground(column, QColor(color))
+            if strong:
+                highlight(item.font(column), lambda font: item.setFont(column, font))
         if data == current:
             tree.setCurrentItem(item)
     for column in range(tree.columnCount() - 1):
@@ -321,13 +329,17 @@ class ManageDialog(QDialog):
             return
         self.shown = found, results
         self.routines.blockSignals(True)
-        fill(self.routines, [row[:4] for row in found])
+        fill(self.routines, [(*row[:4], False) for row in found])
         for i, row in enumerate(found):
             self.routines.topLevelItem(i).setCheckState(0, Qt.Checked if row[4] else Qt.Unchecked)
         self.routines.resizeColumnToContents(0)
         self.routines.blockSignals(False)
-        fill(self.results, [(r["data"], [r["what"], r["where"], r["when"], r["state"]],
-                             r["tip"], theme.current.red if r["bad"] else theme.current.text) for r in results])
+        rows = []
+        for r in results:
+            new = r["data"][0] == "notice" and r["state"] == "new"
+            color = theme.current.red if r["bad"] else theme.current.accent if new else theme.current.text
+            rows.append((r["data"], [r["what"], r["where"], r["when"], r["state"]], r["tip"], color, r["bad"] or new))
+        fill(self.results, rows)
 
     def number(self):
         item = self.routines.currentItem()
