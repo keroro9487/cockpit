@@ -1,7 +1,8 @@
 # Worktree Cockpit
 
 One desktop window that runs several Claude Code sessions side by side, each in its own git worktree.
-Left: sessions, to-do list and Watch tab. Center: Claude and shell tabs. Right: git pane and side chat.
+Left: sessions and Watch. Beside them two tabs: **To-do**, a board of tasks, and **Session**, with Claude and shell
+tabs, the git pane and the side chat.
 
 ![The app over two demo repositories](docs/screenshot.png)
 
@@ -22,10 +23,10 @@ new terminal.
 
 - **New session** (**+**): pick a repository and a branch. Claude runs in `<worktree folder>/<project>/<branch>`,
   or in the repository folder if the branch is empty.
-- **Board**: **Open board** above the to-do list, or **Board** in the toolbar, shows the whole list in place of the
-  session, with a column each for Backlog, To do, In Progress and Done. Drag a card to another column to move it.
-  **Back to session**, or a click on a session, leaves it. The list at the lower left has only To do and In Progress.
-- **To-do list**: type a rough note and press **AI** (Ctrl+Enter), Claude shortens it into a task. New tasks go to
+- **To-do tab**: the tasks of the repository on screen, with a column each for Backlog, To do, In Progress and Done.
+  Drag a card to another column to move it. The tab says how many need you: to answer or to review. A click on a session
+  at the left goes to the **Session** tab, and Alt+K switches between the two.
+- **Tasks**: type a rough note and press **AI** (Ctrl+Enter), Claude shortens it into a task. New tasks go to
   the **Backlog**, where nothing happens to them. Move one to **To do** (button or drag) and the app starts a session
   for it in its own worktree, without pushing, on Sonnet unless the settings name another model. It does so once none
   of your own sessions has been at work for 10 minutes (see the settings), two tasks at a time, starred ones first,
@@ -44,19 +45,19 @@ new terminal.
 - **Finished sessions** (branch merged, deleted or folder gone) are marked **can remove**; nothing is removed by
   itself. Removing can also delete the worktree and local branch. Worktrees with uncommitted or unpushed work are
   kept, but **ignored files such as `.env` are deleted with the worktree**.
-- **Built-in checks** (off by default; **Manage…** in the Watch tab): every few minutes, looks for failed CI, review
+- **Built-in checks** (off by default; **Manage…** beside Watch): every few minutes, looks for failed CI, review
   comments, a branch that is behind or conflicting, and a finished branch. No Claude involved. CI and review comments
   need the [GitHub CLI](https://cli.github.com), signed in.
 - **Routines** (same place): your own shell command or headless Claude prompt, on a schedule, while the app is open.
   A Claude routine only reads unless you allow more.
-  A command's output line `NOTICE: …` shows as news in the Watch tab; the newest five are kept.
+  A command's output line `NOTICE: …` shows as news under Watch; the newest five are kept.
 - **Run** starts a repository's saved commands, each in its own tab. A new session has those saved last in its
   repository, until you edit them there. **Closing the app, tab or session stops them**;
   for a trading app, its stop-loss orders then no longer trigger, so the app asks first.
 - **Task progress** on the session cards: turn on **Task list** in the settings (costs some tokens).
 - Closing the app stops Claude; picking a session again resumes it. **Restart** picks up a new version.
 - Keys: Alt+Up/Down sessions, Alt+Left/Right tabs, Alt+J next session that needs you, Alt+A previous session,
-  Alt+K board, Ctrl+Shift+C/V copy and paste, Ctrl + wheel font size.
+  Alt+K To-do or Session tab, Ctrl+Shift+C/V copy and paste, Ctrl + wheel font size.
 - Errors are logged to `~/.local/state/worktree_cockpit/cockpit.log`.
 
 ## Settings

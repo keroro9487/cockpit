@@ -90,6 +90,8 @@ QTabBar::tab {{ background: transparent; color: {t.muted}; border: none; border-
                 padding: 6px 14px; }}
 QTabBar::tab:selected {{ color: {t.text}; border-bottom-color: {t.accent}; }}
 QTabBar::tab:hover {{ color: {t.text}; }}
+QTabWidget#pages > QTabBar::tab {{ border: none; border-radius: 6px; padding: 5px 18px; margin: 2px 4px 4px 0; }}
+QTabWidget#pages > QTabBar::tab:selected {{ background: {t.selection}; color: {t.strong}; }}
 QListWidget, QTreeWidget, QPlainTextEdit, QTextBrowser {{ border: none; }}
 QHeaderView::section {{ background: {t.window}; color: {t.muted}; border: none; border-bottom: 1px solid {t.border};
                         padding: 4px 6px; }}

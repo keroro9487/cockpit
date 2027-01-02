@@ -1,4 +1,4 @@
-"""The to-do list of the left column."""
+"""The to-do list: the board of the To-do tab."""
 import html
 import math
 import os
@@ -7,8 +7,9 @@ import shutil
 import tempfile
 from types import SimpleNamespace
 
-from PySide6.QtCore import QEvent, QPointF, QProcess, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QDragLeaveEvent, QFont, QKeySequence, QPainter, QShortcut, QTextLayout, QTextOption
+from PySide6.QtCore import QEvent, QPointF, QProcess, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import (QColor, QDragLeaveEvent, QFont, QKeySequence, QPainter, QPainterPath, QShortcut, QTextLayout,
+                           QTextOption)
 from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
                                QMessageBox, QPushButton, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
                                QVBoxLayout, QWidget)
@@ -26,7 +27,8 @@ NOTE_ROLE = Qt.UserRole + 5  # what a separator says behind its title
 DONE_ROLE = Qt.UserRole + 6  # whether the task is done
 DONE, UNDO, GIVE, BACK = "Mark done", "Undo", "Move to To do", "Back to Backlog"
 REVIEW, ANSWER, STOP, ABANDON = "Review", "Answer", "Stop", "Abandon"
-PAD, GAP, STAR = 10, 8, 28  # inside a card, between its buttons, and the size of the star's click target
+MARGIN = 4  # around the frame of a card
+PAD, GAP, STAR = 16, 8, 28  # from there to what is in it, between its buttons, and the size of the star's click target
 STATES = {  # what its card says under the text, and in which color of the theme
     "queued": ("Queued", "muted"), "now": ("Starts next", "accent"), "starting": ("Starting…", "muted"),
     "failed": ("Could not start", "red"), "working": ("Claude is working on it", "accent"),
@@ -140,11 +142,22 @@ class TodoDelegate(QStyledItemDelegate):
         card = self.placed(option, index)
         selected = option.state & QStyle.State_Selected
         pointer = option.widget.pointer  # where the mouse is over the list, or None
-        fill = index.data(Qt.BackgroundRole) or QColor(
-            theme.current.raised if selected or option.state & QStyle.State_MouseOver else theme.current.surface)
-        painter.setPen(QColor(theme.current.accent) if selected else Qt.NoPen)
-        painter.setBrush(fill)
-        painter.drawRoundedRect(option.rect.adjusted(2, 2, -2, -2), 6, 6)
+        done, state = index.data(DONE_ROLE), index.data(STATE_ROLE)
+        frame = QPainterPath()
+        half = MARGIN + 0.5  # a line of one pixel is sharp there
+        frame.addRoundedRect(QRectF(option.rect).adjusted(half, half, -half, -half), 8, 8)
+        painter.fillPath(frame, index.data(Qt.BackgroundRole) or QColor(
+            theme.current.surface if done else theme.current.raised))
+        if state:  # its color along the left edge
+            painter.save()
+            painter.setClipPath(frame)
+            painter.fillRect(QRect(option.rect.left() + MARGIN, option.rect.top(), 4, option.rect.height()),
+                             QColor(getattr(theme.current, STATES[state][1])))
+            painter.restore()
+        painter.setPen(QColor(theme.current.accent if selected else theme.current.muted
+                              if option.state & QStyle.State_MouseOver else theme.current.border))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawPath(frame)
         option = QStyleOptionViewItem(option)
         self.initStyleOption(option, index)
         painter.setFont(option.font)
@@ -154,18 +167,19 @@ class TodoDelegate(QStyledItemDelegate):
         plain = QFont(option.font)
         plain.setStrikeOut(False)  # only the text of a done task is struck out
         painter.setFont(plain)
-        if index.data(STATE_ROLE):
-            label, color = STATES[index.data(STATE_ROLE)]
+        if state:
+            label, color = STATES[state]
             painter.setPen(QColor(getattr(theme.current, color)))
             painter.drawText(card.label, Qt.AlignLeft | Qt.AlignVCenter,
                              option.fontMetrics.elidedText(label, Qt.ElideRight, card.label.width()))
         for label, button in card.buttons.items():
-            color = QColor(theme.current.accent)
+            main = label in (GIVE, REVIEW, ANSWER)  # the others are quiet until the mouse is on them
+            color = QColor(theme.current.red if label == ABANDON else theme.current.accent)
             hovered = pointer is not None and button.contains(pointer)
-            painter.setPen(color)
-            painter.setBrush(color if hovered else QColor(theme.current.raised))
-            painter.drawRoundedRect(button, 6, 6)
-            painter.setPen(QColor(theme.current.window) if hovered else color)
+            painter.setPen(color if main or hovered else QColor(theme.current.border))
+            painter.setBrush(color if hovered else QColor(theme.current.surface))
+            painter.drawRoundedRect(QRectF(button).adjusted(0.5, 0.5, -0.5, -0.5), 6, 6)
+            painter.setPen(QColor(theme.current.window) if hovered else color if main else QColor(theme.current.muted))
             painter.drawText(button, Qt.AlignCenter,
                              option.fontMetrics.elidedText(label, Qt.ElideRight, button.width() - 4))
         painter.restore()
@@ -310,23 +324,20 @@ class TodoPanel(QWidget):
     for, those a session is on, and the done ones. Space or the right-click menu to finish, double-click to change, drag to reorder, click
     the star (or S), Del to delete. A click on a task in In Progress shows its session.
 
-    Each of columns is a list with those sections. With more than one the panel is the board, which has a page to itself."""
+    Each of columns is a list with those sections. With more than one the panel is the board, as in the To-do tab."""
 
-    counted = Signal(int, str)  # how many tasks are still open, and the name of whose they are
+    counted = Signal(int, str)  # how many tasks wait for the user, and the name of whose they are
     go = Signal(str)  # show the session in this folder
     auto_changed = Signal(str, bool)  # whether the app may start the tasks of that repository by itself
     accept = Signal(int)  # take in the work of this task, which is ready to review
     stop = Signal(int)  # have Claude leave this task
     abandon = Signal(int)  # give up on this task, and remove the session that has it
     start_now = Signal()  # a task was asked to start without waiting
-    switch = Signal()  # show the board, or from the board the session again
-    updated = Signal()  # the tasks are not those of the last load()
 
     def __init__(self, columns=(tuple(SECTIONS),)):
         super().__init__()
         self.columns = columns
         self.board = len(columns) > 1
-        self.seen = None  # the tasks of all repositories at the last load()
         self.repo = ""  # whose list is shown, as cli_todo.repo_of() names it
         self.auto_of = lambda repo: True  # whether its tasks are started by themselves
         self.note_of = lambda repo, todos: ""  # why its tasks in To do wait, given the tasks of all repositories
@@ -349,8 +360,6 @@ class TodoPanel(QWidget):
         self.writer.errorOccurred.connect(
             lambda _: self.written(1) if self.writer.state() == QProcess.NotRunning else None)
         self.title = QLabel()  # whose tasks the board shows
-        self.switch_button = QPushButton("Back to session", clicked=lambda: self.switch.emit())
-        self.switch_button.setFocusPolicy(Qt.NoFocus)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         top = QHBoxLayout()
@@ -360,10 +369,6 @@ class TodoPanel(QWidget):
         top.addWidget(self.ai)
         top.addWidget(self.auto)
         lay.addLayout(top)
-        if self.board:
-            top.addWidget(self.switch_button)
-        else:
-            lay.addWidget(self.switch_button)
         row = QHBoxLayout()
         lay.addLayout(row, 1)
         self.lists = [self.new_list() for _ in columns]
@@ -407,22 +412,17 @@ class TodoPanel(QWidget):
         self.auto.setChecked(bool(self.repo) and self.auto_of(self.repo))
         self.auto.setText("Auto on" if self.auto.isChecked() else "Auto off")
         note = self.note_of(self.repo, every) if self.repo else ""
-        self.counted.emit(sum(not t["done"] for t in todos), os.path.basename(self.repo) or "no repository")
         found = {title: [t for t in todos if cli_todo.section(t) == title] for title in SECTIONS}
+        waiting = sum(t.get("state") in ("ask", "review") for t in found[cli_todo.IN_PROGRESS])
+        self.counted.emit(waiting, os.path.basename(self.repo) or "no repository")
         # with a task in Backlog or To do, both are there to drag it to, and In Progress, which starts it
         targets = ((cli_todo.BACKLOG, cli_todo.TODO, cli_todo.IN_PROGRESS)
                    if self.repo and (found[cli_todo.TODO] or found[cli_todo.BACKLOG]) else ())
         if self.board:
             targets = tuple(SECTIONS)  # its columns keep their titles
         self.title.setText(f"<b>{html.escape(os.path.basename(self.repo) or 'No repository')}</b>")
-        if not self.board:
-            waiting = len(found[cli_todo.BACKLOG])
-            self.switch_button.setText(f"Open board · {waiting} in backlog" if waiting else "Open board")
         for widget, sections in zip(self.lists, self.columns):
             self.fill(widget, sections, found, targets, note)
-        if every != self.seen:  # last: the other panel loads on it, and has this one load again
-            self.seen = every
-            self.updated.emit()
 
     def fill(self, widget, sections, found, targets, note):
         """Show those sections in a list; found has the tasks of each, and targets are shown even when empty."""

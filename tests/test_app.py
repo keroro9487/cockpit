@@ -788,42 +788,37 @@ def test_board_takes_the_place_of_the_session_until_one_is_picked(app, monkeypat
     window.refresh()
     window.show()
     window.select("gone")
-    low = window.todos.list
-    assert [low.item(i).text() for i in range(low.count())] == ["", "", "now"]  # To do and In Progress only
-    assert window.todos.switch_button.text() == "Open board · 1 in backlog"
-    assert not window.on_board()
+    bar = window.pages.tabBar()
+    assert [bar.tabText(i) for i in range(bar.count())] == ["To-do · 1 needs you", "Session"]
+    assert not window.on_board() and not window.board.isVisible()
 
-    window.todos.switch_button.click()
-    assert window.on_board() and window.board.isVisible() and window.board_action.isChecked()
-    window.board.switch_button.click()
-    assert not window.on_board() and not window.board_action.isChecked()
-    window.board_action.trigger()
+    QTest.mouseClick(bar, main_window.Qt.LeftButton, pos=bar.tabRect(0).center())
+    assert window.on_board() and window.board.isVisible()
+    QTest.mouseClick(bar, main_window.Qt.LeftButton, pos=bar.tabRect(1).center())
+    assert not window.on_board()
+    window.switch_page()  # Alt+K
     assert window.on_board()
 
-    window.board.finish(1)  # a change on the one shows on the other at once
-    assert window.todos.switch_button.text() == "Open board"
-    window.todos.entry.setText("new")
-    window.todos.add()
+    for state, text in (("working", "To-do"), ("review", "To-do · 1 needs you")):
+        cli_todo.update(2, state=state)
+        window.board.load()
+        assert bar.tabText(0) == text
+    window.board.finish(1)
+    window.board.entry.setText("new")
+    window.board.add()
     assert window.board.lists[0].item(1).text() == "new"
 
     window.board.open_task(2)  # Answer: to its session
     assert not window.on_board() and window.current == "gone"
-    for panel, column in ((window.board, 2), (window.todos, 0)):  # so does a click on the text of its card
-        window.show_board(panel is window.board)
-        window.show_session(None)
-        panel.set_repo("one")
-        app.processEvents()
-        widget = panel.lists[column]
-        item = next(widget.item(i) for i in range(widget.count()) if widget.item(i).text() == "now")
-        pos = widget.visualItemRect(item).topLeft() + QPoint(60, 14)
-        QTest.mouseClick(widget.viewport(), main_window.Qt.LeftButton, pos=pos)
-        app.processEvents()
-        assert not window.on_board() and window.current == "gone"
-    QTest.mouseDClick(widget.viewport(), main_window.Qt.LeftButton, pos=pos)  # beside the session it still edits
+    window.show_board(True)
+    window.show_session(None)
     app.processEvents()
-    assert widget.state() == widget.State.EditingState
-    widget.closePersistentEditor(item)
-    widget.setCurrentItem(None)
+    widget = window.board.lists[2]
+    item = next(widget.item(i) for i in range(widget.count()) if widget.item(i).text() == "now")
+    pos = widget.visualItemRect(item).topLeft() + QPoint(60, 14)
+    QTest.mouseClick(widget.viewport(), main_window.Qt.LeftButton, pos=pos)  # so does a click on the text of its card
+    app.processEvents()
+    assert not window.on_board() and window.current == "gone"
     window.show_board(True)
     window.remove("gone")  # as Abandon does: the board stays, with its list
     assert window.on_board() and window.board.repo == "one" and window.current is None
@@ -1666,8 +1661,7 @@ def test_watch_tab_shows_only_the_problems_of_the_repository_on_screen(runnable)
     assert "1 ok" in foot and "1 in other repositories" in foot
     shown = window.watch_panel.list.item(1)
     assert shown.text().startswith("check needs you\n") and re.fullmatch(r"\d\d:\d\d", shown.data(WHEN_ROLE))
-    assert window.lower.tabText(1) == "Watch (2)" and window.lower.tabToolTip(1) == "repo"
-    assert window.lower.tabText(0) == "To do" and window.lower.tabToolTip(0) == "repo"
+    assert window.lower.tabText(0) == "Watch (2)" and window.lower.tabToolTip(0) == "repo"
     cards = {window.list.item(i).data(Qt.UserRole): window.list.item(i).text() for i in range(window.list.count())}
     assert cards[runnable.tree].endswith(" · routine") and not cards[runnable.main].endswith(" · routine")
     window.open_row(("session", runnable.tree))
@@ -1684,7 +1678,7 @@ def test_notices_stay_until_marked_as_seen_and_only_the_newest_are_kept(runnable
     window.select(runnable.main)
     window.refresh()
     rows, _ = window.watch_panel.shown
-    assert len(rows) == 5 and not any(row[4] for row in rows) and window.lower.tabText(1) == "Watch (5)"
+    assert len(rows) == 5 and not any(row[4] for row in rows) and window.lower.tabText(0) == "Watch (5)"
     window.open_row(rows[0][0])
     assert opened == ["http://x/0"] and len(window.watch_panel.shown[0]) == 5
     menu = QMenu()
@@ -1916,18 +1910,18 @@ def test_pickup_pauses_while_too_many_tasks_wait_for_the_user(pickup):
 
 def test_auto_pickup_can_be_turned_off_and_start_now_goes_first(pickup):
     window = pickup.window
-    window.todos.set_repo("one")
-    assert window.todos.auto.text() == "Auto on"
-    window.todos.auto.click()
-    assert window.todos.auto.text() == "Auto off"
+    window.board.set_repo("one")
+    assert window.board.auto.text() == "Auto on"
+    window.board.auto.click()
+    assert window.board.auto.text() == "Auto off"
     assert pickup.after(20) == [] and pickup.note() == "auto pickup off"
     assert main_window.Cockpit().auto_off == ["one"]  # kept
     window.idle_since += 1200  # and not idle either
-    window.todos.give(pickup.number, now=True)
-    item = window.todos.list.item(1)  # below the separator
+    window.board.give(pickup.number, now=True)
+    item = window.board.lists[1].item(1)  # below the title
     assert item.data(todo_panel.STATE_ROLE) == "now"
     assert pickup.after(0) == ["first"]
-    window.todos.auto.click()
+    window.board.auto.click()
     assert window.auto_off == []
 
 
@@ -1975,7 +1969,7 @@ def test_stopping_a_task_ends_its_claude_and_keeps_its_session(app, monkeypatch,
     cli_todo.add("fix", "one")
     number = cli_todo.tasks("one")[0]["id"]
     cli_todo.update(number, state=state, session="here", report="A or B?" if state == "ask" else "")
-    window.todos.set_repo("one")
+    window.board.set_repo("one")
     ended = []
     terminal = SimpleNamespace(pty=SimpleNamespace(stop=lambda tree=False: ended.append(tree), exited=False, pid=0))
     window.terminals["here"] = terminal
@@ -1983,14 +1977,14 @@ def test_stopping_a_task_ends_its_claude_and_keeps_its_session(app, monkeypatch,
     task = lambda: cli_todo.tasks("one")[0]
 
     monkeypatch.setattr(main_window.QMessageBox, "question", lambda *a: main_window.QMessageBox.No)
-    window.todos.stop.emit(number)
+    window.board.stop.emit(number)
     assert task()["state"] == state and not ended
 
     monkeypatch.setattr(main_window.QMessageBox, "question", lambda *a: main_window.QMessageBox.Yes)
-    window.todos.stop.emit(number)
+    window.board.stop.emit(number)
     assert ended == [True] and "here" not in window.terminals
     assert task()["state"] == "" and task()["session"] == "here"
-    window.todos.reconnect(number)
+    window.board.reconnect(number)
     assert task()["state"] == "ask"  # not ready to review, though it may have asked something
 
 
@@ -2163,8 +2157,8 @@ def test_a_task_dragged_to_in_progress_gets_a_session_at_once(app, monkeypatch):
     window = main_window.Cockpit()
     asked = []
     monkeypatch.setattr(window, "new_session", lambda *args, **kwargs: asked.append(args))
-    window.todos.set_repo("one")
-    window.todos.start(1)
+    window.board.set_repo("one")
+    window.board.start(1)
     app.processEvents()
     assert [args[2:] for args in asked] == [("fix", 1)]
     assert cli_todo.load()[0]["state"] == "starting"
@@ -2197,13 +2191,13 @@ def test_abandoning_a_task_removes_its_session_and_worktree(app, monkeypatch, tm
     asked, reply = [], [main_window.QMessageBox.No]
     monkeypatch.setattr(main_window.QMessageBox, "question", lambda *a, **k: asked.append(a[2]) or reply[0])
 
-    window.todos.abandon.emit(1)
+    window.board.abandon.emit(1)
     assert cli_todo.load() and tree in window.sessions and os.path.isdir(tree)
     lost = "loses 1 commit(s) that are nowhere else and 1 uncommitted file(s)"
     assert (lost if unpushed else "no work that is only there") in asked[0]
 
     reply[0] = main_window.QMessageBox.Yes
-    window.todos.abandon.emit(1)
+    window.board.abandon.emit(1)
     assert not cli_todo.load() and tree not in window.sessions
     assert not os.path.isdir(tree)
     assert not subprocess.run(["git", "branch", "--list", "work"], cwd=main, capture_output=True, text=True).stdout

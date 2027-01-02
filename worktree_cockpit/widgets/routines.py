@@ -1,4 +1,4 @@
-"""The Watch tab of the left column, and the windows that set up what is watched."""
+"""The Watch panel of the left column, and the windows that set up what is watched."""
 import os
 import re
 import shutil

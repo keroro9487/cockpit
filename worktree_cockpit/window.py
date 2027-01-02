@@ -37,7 +37,7 @@ from worktree_cockpit.widgets.cards import Header, SessionDelegate
 from worktree_cockpit.widgets.dialogs import (MAX_FONT_SIZE, MIN_FONT_SIZE, RemoveDialog, RunCommandsDialog,
                                               SettingsDialog, UnfinishedDialog)
 from worktree_cockpit.widgets.events import EventBar
-from worktree_cockpit.widgets.icons import (app_icon, board_icon, clear_icon, commit_icon, compact_icon, plus_icon,
+from worktree_cockpit.widgets.icons import (app_icon, clear_icon, commit_icon, compact_icon, plus_icon,
                                             restart_icon, run_icon, settings_icon,
                                             terminal_icon, unfinished_icon)
 from worktree_cockpit.widgets.routines import ManageDialog, RoutineDialog, WatchPanel
@@ -155,7 +155,6 @@ class Cockpit(QMainWindow):
         ask.setData(Qt.UserRole, ASK)
         ask.setToolTip("A chat beside the sessions, in no worktree")
         self.list.addItem(ask)
-        self.todos = TodoPanel([(cli_todo.TODO, cli_todo.IN_PROGRESS)])  # what goes on; the board has all
         self.board = TodoPanel([(section,) for section in SECTIONS])
         self.repo_keys = {}  # session's worktree -> its repository, as the to-do list names it
         column = QSplitter(Qt.Vertical)
@@ -164,33 +163,24 @@ class Cockpit(QMainWindow):
         self.watch_panel.manage.connect(self.open_manage)
         self.watch_panel.activated.connect(self.open_row)
         self.watch_panel.menu_asked.connect(self.row_menu)
-        self.lower = QTabWidget()
-        self.lower.addTab(self.todos, "To do")
+        self.lower = QTabWidget()  # of one tab, which is the panel's title
         self.lower.addTab(self.watch_panel, "Watch")
         self.lower.setCornerWidget(self.watch_panel.manage_button)
-        self.watch_panel.manage_button.hide()  # until its tab is the one shown
-        self.lower.currentChanged.connect(lambda i: self.watch_panel.manage_button.setVisible(i == 1))
-        self.todos.counted.connect(self.on_todos_counted)
-        for panel, other in ((self.todos, self.board), (self.board, self.todos)):
-            panel.go.connect(self.go_to_task)
-            panel.accept.connect(self.accept_task)
-            panel.stop.connect(self.stop_task)
-            panel.start_now.connect(self.take_task)
-            panel.abandon.connect(self.abandon_task)
-            panel.switch.connect(lambda: self.show_board(not self.on_board()))
-            panel.auto_of = lambda repo: repo not in self.auto_off
-            panel.note_of = self.pickup_note
-            panel.auto_changed.connect(self.set_auto)
-            panel.auto_changed.connect(other.load)
-            panel.updated.connect(other.load)
+        self.board.go.connect(self.go_to_task)
+        self.board.accept.connect(self.accept_task)
+        self.board.stop.connect(self.stop_task)
+        self.board.start_now.connect(self.take_task)
+        self.board.abandon.connect(self.abandon_task)
+        self.board.auto_of = lambda repo: repo not in self.auto_off
+        self.board.note_of = self.pickup_note
+        self.board.auto_changed.connect(self.set_auto)
         for task in cli_todo.load():
             if task.get("state") == "starting":  # the app was closed meanwhile
                 cli_todo.update(task["id"], state="queued")
             elif task.get("state") == "working":  # and its Claude with it: a click on the card resumes it
                 cli_todo.update(task["id"], state="ask")
-        self.todos.load()
         column.addWidget(self.lower)
-        column.setSizes([450, 550])
+        column.setSizes([700, 300])
         if self.settings.value("column_split"):  # where the handle between the two was last dragged to
             column.restoreState(self.settings.value("column_split"))
         column.splitterMoved.connect(lambda: self.settings.setValue("column_split", column.saveState()))
@@ -253,9 +243,15 @@ class Cockpit(QMainWindow):
         for widget in (center, self.git):
             session.addWidget(widget)
         session.setSizes([950, 650])
-        self.pages = QStackedWidget()  # beside the left column: the session, or the board in its place
-        self.pages.addWidget(session)
-        self.pages.addWidget(self.board)
+        self.pages = QTabWidget(objectName="pages")  # beside the left column
+        self.pages.tabBar().setFocusPolicy(Qt.NoFocus)
+        self.pages.addTab(self.board, "To-do")
+        self.pages.addTab(session, "Session")
+        self.pages.setTabToolTip(1, "Claude, the terminals and git of the session picked at the left (Alt+K)")
+        self.pages.setCurrentIndex(1)
+        self.pages.currentChanged.connect(self.on_page)
+        self.board.counted.connect(self.on_todos_counted)
+        self.board.load()
         split = QSplitter(Qt.Horizontal)
         for widget in (column, self.pages):
             split.addWidget(widget)
@@ -267,10 +263,6 @@ class Cockpit(QMainWindow):
         toolbar = QToolBar(movable=False)
         toolbar.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         toolbar.setIconSize(QSize(16, 16))
-        self.board_action = toolbar.addAction(board_icon(), "Board")
-        self.board_action.setCheckable(True)
-        self.board_action.setToolTip("The to-do list as a board, in place of the session (Alt+K)")
-        self.board_action.triggered.connect(self.show_board)
         self.settings_action = toolbar.addAction(settings_icon(), "Settings…")
         self.settings_action.triggered.connect(self.edit_settings)
         restart = self.restart_action = toolbar.addAction(restart_icon(), "Restart")
@@ -293,7 +285,7 @@ class Cockpit(QMainWindow):
                          for key, step in (("Alt+Left", -1), ("Alt+Right", 1))]
         for key, action in (("Alt+Up", lambda: self.step_session(-1)), ("Alt+Down", lambda: self.step_session(1)),
                             ("Alt+J", self.next_waiting), ("Alt+A", self.last_session),
-                            ("Alt+K", self.board_action.trigger)):
+                            ("Alt+K", self.switch_page)):
             QShortcut(QKeySequence(key), self, activated=action)
 
     # ------------------------------------------------------------ settings
@@ -336,13 +328,11 @@ class Cockpit(QMainWindow):
         for button, icon in zip(self.command_buttons, (compact_icon, clear_icon)):
             button.setIcon(icon())
         self.commit_button.setIcon(commit_icon())
-        self.board_action.setIcon(board_icon())
         self.settings_action.setIcon(settings_icon())
         self.restart_action.setIcon(restart_icon())
         for button, icon in self.list_buttons:
             button.setIcon(icon())
         self.refresh()  # the session rows
-        self.todos.restyle()
         self.board.restyle()
         self.git.restyle()
         for terminal in self.findChildren(Terminal):
@@ -381,8 +371,7 @@ class Cockpit(QMainWindow):
         self.take_request()
         self.note_activity()
         self.take_task()
-        self.todos.load()  # a Claude may have changed it
-        self.board.load()
+        self.board.load()  # a Claude may have changed it
         self.watch()
         if self.runner.tick():
             self.refresh()
@@ -586,27 +575,29 @@ class Cockpit(QMainWindow):
         if not rows:
             foot.insert(0, "Nothing needs you here" if repo else "Pick a session to see its repository")
         # the count is of this repository's; a dot, that there is something only elsewhere
-        self.lower.setTabText(1, f"Watch ({len(rows)})" if rows else "Watch ●" if problems else "Watch")
-        self.lower.setTabToolTip(1, os.path.basename(repo) or "no repository")
+        self.lower.setTabText(0, f"Watch ({len(rows)})" if rows else "Watch ●" if problems else "Watch")
+        self.lower.setTabToolTip(0, os.path.basename(repo) or "no repository")
         self.watch_panel.show_problems(rows, " · ".join(foot))
         self.watch_panel.manage_button.setEnabled(bool(repo))
         if self.manage:
             self.manage.load()
 
     def on_todos_counted(self, count, whose):
-        self.lower.setTabText(0, f"To do ({count})" if count else "To do")
-        self.lower.setTabToolTip(0, whose)
+        self.pages.setTabText(0, f"To-do · {count} needs you" if count else "To-do")
+        self.pages.setTabToolTip(0, f"The to-do list of {whose} (Alt+K)")
 
     def on_board(self):
         return self.pages.currentWidget() is self.board
 
     def show_board(self, on):
-        """Show the board of the to-do list in place of the session, or the session again."""
-        self.board_action.setChecked(on)
-        if on == self.on_board():
-            return
-        self.pages.setCurrentIndex(int(on))
-        if on:
+        """Show the tab with the board of the to-do list, or the one with the session."""
+        self.pages.setCurrentIndex(0 if on else 1)
+
+    def switch_page(self):
+        self.show_board(not self.on_board())
+
+    def on_page(self):
+        if self.on_board():
             self.board.load()
             self.board.entry.setFocus()  # not a list, where a key stars or deletes a task
         elif tabs := self.tabs.get(self.current):
@@ -827,8 +818,7 @@ class Cockpit(QMainWindow):
         self.show_board(False)
         self.show_session(None)
         self.git.set_repo(path)
-        self.todos.set_repo(cli_todo.repo_of(repo))
-        self.board.set_repo(self.todos.repo)
+        self.board.set_repo(cli_todo.repo_of(repo))
         self.header.show_session(f"{os.path.basename(repo)}:{branch} (no session)", session_color(path))
         if path != repo:  # the form takes a branch for a worktree; the repository folder is the one without
             self.form.branch.setCurrentText(branch)
@@ -1053,7 +1043,7 @@ class Cockpit(QMainWindow):
         for task in cli_todo.load():
             if task.get("session") == path and task.get("state") != "review":  # its report stays to be read
                 cli_todo.update(task["id"], state="", session="", accepted="")
-        self.todos.load()
+        self.board.load()
         self.events.pop(path, None)
         self.unknown.pop(path, None)
         if self.dismissed.pop(path, None):
@@ -1090,7 +1080,6 @@ class Cockpit(QMainWindow):
             self.settings.setValue("last", path)
         self.git.setVisible(path != ASK)
         repo = self.repo_key(path) if session else ""
-        self.todos.set_repo(repo)
         if repo:  # the board keeps its list when the session on screen is deleted from it
             self.board.set_repo(repo)
         self.update_event_bar()
@@ -1210,7 +1199,7 @@ class Cockpit(QMainWindow):
         elif key == "KeyJ":
             self.next_waiting()
         elif key == "KeyK":
-            self.board_action.trigger()
+            self.switch_page()
         else:
             self.on_arrow(terminal, 1 if key == "ArrowRight" else -1)
 
@@ -1548,7 +1537,7 @@ class Cockpit(QMainWindow):
         if git(repo, "for-each-ref", f"refs/heads/{branch}"):  # not into work that is there already
             branch = f"{branch}_{task['id']}"
         cli_todo.update(task["id"], state="starting", now=False)
-        self.todos.load()
+        self.board.load()
         self.asking = True  # as for a request: new_session() may ask for the folder or show an error
         try:
             self.new_session(repo, branch, task["text"], task["id"], background=True)
@@ -1558,7 +1547,7 @@ class Cockpit(QMainWindow):
     def task_failed(self, task):
         if task is not None:
             cli_todo.update(task, state="failed")
-            self.todos.load()
+            self.board.load()
 
     def update_new_button(self):
         repo, branch = self.form.choice()
@@ -1594,7 +1583,7 @@ class Cockpit(QMainWindow):
             return
         # before its Claude ends, which would else be taken for one that stopped without saying why
         cli_todo.update(number, state="", accepted="", stopped=True)
-        self.todos.load()
+        self.board.load()
         path = task.get("session")
         if terminal := self.terminals.get(path):
             terminal.pty.stop(tree=True)  # and the commands it was running
@@ -1634,7 +1623,7 @@ class Cockpit(QMainWindow):
                                 defaultButton=QMessageBox.No) != QMessageBox.Yes or there and not self.may_stop_run(path):
             return
         cli_todo.remove(number)
-        self.todos.load()
+        self.board.load()
         if path not in self.sessions:
             return
         doomed = {path: self.sessions[path]} if delete else {}  # to put back if the worktree cannot be deleted
@@ -1730,7 +1719,7 @@ class Cockpit(QMainWindow):
                 return
             self.send_command(prompt)
         cli_todo.update(number, state="working", was="review", accepted=onto)
-        self.todos.load()
+        self.board.load()
         self.statusBar().showMessage(f"Conflicts with {into}: the session was asked to resolve them", 10000)
 
     def follow_task(self, path, before, status):
@@ -1748,7 +1737,7 @@ class Cockpit(QMainWindow):
             fields = {"state": "review" if task.get("was") == "review" else "ask"}  # it stopped without saying
         if fields:
             cli_todo.update(task["id"], **fields)
-            self.todos.load()
+            self.board.load()
         onto = task.get("accepted")
         if onto and status == "idle" and fields.get("state", state) == "review":
             cli_todo.update(task["id"], accepted="")  # one try: a session that did not rebase is not asked for ever
@@ -1811,7 +1800,7 @@ class Cockpit(QMainWindow):
         if task is not None:
             self.sessions[path]["task"] = task
             cli_todo.update(task, state="working", session=path, report="", was="")
-            self.todos.load()
+            self.board.load()
         self.save()
         self.form.branch.setCurrentText("")  # not before: after an error it is there to correct
         self.refresh()
