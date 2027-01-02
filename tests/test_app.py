@@ -1577,8 +1577,12 @@ def test_a_task_given_to_claude_is_followed_to_its_report(app, monkeypatch, tmp_
     item = panel.list.item(1)  # below the "In Progress" separator
     assert item.data(todo_panel.STATE_ROLE) == "review" and item.text() == "fix the login"
     panel.open_task(number)
-    assert panel.report.text() == "Done: it\nTested: yes"
+    assert panel.report.text() == "<p><b>Done:</b> it</p><p><b>Tested:</b> yes</p>"
     panel.report.close()
+    # one line, as a session may send it; what is in it is no markup
+    assert todo_panel.report_html("Done: <b> & it. Tested: not the UI。Assumed: a\nb") == (
+        "<p><b>Done:</b> &lt;b&gt; &amp; it.</p><p><b>Tested:</b> not the UI。</p><p><b>Assumed:</b> a<br>b</p>")
+    assert todo_panel.report_html("A or B?\n\nI would take A") == "<p>A or B?<br><br>I would take A</p>"
 
 
 def test_queued_tasks_are_started_a_few_at_a_time(app, monkeypatch, tmp_path):
