@@ -1492,8 +1492,8 @@ def test_the_state_of_a_task_follows_its_session(app, monkeypatch, tmp_path):
     assert after("busy", "idle") == "review"
 
 
-@pytest.mark.parametrize("conflict", [False, True])
-def test_accepting_a_task_merges_and_cleans_up(app, monkeypatch, tmp_path, conflict):
+@pytest.mark.parametrize("case", ["clean", "conflict", "uncommitted"])
+def test_accepting_a_task_merges_and_cleans_up(app, monkeypatch, tmp_path, case):
     monkeypatch.setattr(cli_new, "STATE", str(tmp_path / "state"))
     monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
     monkeypatch.setattr(main_window.Cockpit, "look", lambda self, watcher, title, run, then: then(run()))
@@ -1517,25 +1517,35 @@ def test_accepting_a_task_merges_and_cleans_up(app, monkeypatch, tmp_path, confl
     commit(repo, "a", "a")
     run(repo, "worktree", "add", "-qb", "task", path)
     commit(path, "b", "theirs")
-    commit(repo, "b" if conflict else "c", "ours")
+    commit(repo, "b" if case == "conflict" else "c", "ours")
+    if case == "uncommitted":
+        with open(os.path.join(repo, "b"), "w") as f:
+            f.write("half done")
 
     window = main_window.Cockpit()
     window.sessions[path] = {"id": "x", "name": "repo:task"}
     cli_todo.add("do b", "one")
     number = cli_todo.tasks("one")[0]["id"]
     cli_todo.update(number, state="review", session=path)
+    asked = []
+    monkeypatch.setattr(window, "select", lambda path, prompt="": asked.append(prompt))
     window.accept_task(number)
 
     task = cli_todo.tasks("one")[0]
     branches = subprocess.run(["git", "-C", repo, "branch", "--list", "task"], capture_output=True, check=True).stdout
-    if conflict:
-        assert warned and not task["done"] and task["state"] == "review"
-        assert os.path.isdir(path) and path in window.sessions and branches
-        with open(os.path.join(repo, "b")) as f:
-            assert f.read() == "ours"  # the merge was taken back
-    else:
+    if case == "clean":
         assert not warned and task["done"] and os.path.isfile(os.path.join(repo, "b"))
         assert not os.path.exists(path) and path not in window.sessions and not branches
+        return
+    assert not task["done"] and os.path.isdir(path) and path in window.sessions and branches
+    if case == "conflict":
+        assert "git rebase main" in asked[0] and task["state"] == "working" and not warned
+        status = subprocess.run(["git", "-C", path, "status"], capture_output=True, check=True).stdout
+        assert b"rebase" not in status  # left for the session to start
+        with open(os.path.join(repo, "b")) as f:
+            assert f.read() == "ours"
+    else:
+        assert warned and warned[0].endswith("\nb") and task["state"] == "review" and not asked
 
 
 def test_a_task_given_to_claude_runs_on_the_model_of_the_settings(app, monkeypatch, tmp_path):

@@ -138,19 +138,28 @@ def wait_unused(path):
     raise RuntimeError("another program is using the folder")
 
 
-def merge_branch(repo, branch):
-    """Merge branch into what repo has checked out. RuntimeError with git's message, and repo as it was, if that
-    does not go through."""
+def overlapping(repo, branch):
+    """The files with changes in repo that are not committed, which branch changes too."""
+    def names(*args):
+        return set(filter(None, git_run(repo, *args, "-z").split("\0")))
+    mine = names("diff", "--name-only", "--no-renames", "HEAD") | names("ls-files", "--others", "--exclude-standard")
+    return sorted(mine & names("diff", "--name-only", "--no-renames", f"HEAD...{branch}"))
+
+
+def rebase_onto(path, onto):
+    """Rebase what path has checked out onto that commit. False, and path as it was, if it stops at a conflict."""
     try:
-        git_run(repo, "merge", "--no-edit", branch)
+        git_run(path, "rebase", onto)
     except RuntimeError:
-        if git(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").strip():  # stopped at a conflict
-            git(repo, "merge", "--abort")
-        raise
+        if not rebasing(path):
+            raise
+        git_run(path, "rebase", "--abort")
+        return False
+    return True
 
 
 def delete_merged(path):
-    """Delete a linked worktree and its branch, once merge_branch() has taken the branch in: that it was not pushed
+    """Delete a linked worktree and its branch, once the main checkout has taken the branch in: that it was not pushed
     does not matter then. RuntimeError if git finds changes in the folder or commits that are not merged."""
     main, branch = main_checkout(path), git(path, "symbolic-ref", "-q", "--short", "HEAD").strip()
     wait_unused(path)

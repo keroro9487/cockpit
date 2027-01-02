@@ -20,8 +20,8 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, 
 from worktree_cockpit import crash, routines, watch
 from worktree_cockpit.cli import new as cli_new
 from worktree_cockpit.cli import todo as cli_todo
-from worktree_cockpit.git.ops import (delete_merged, delete_worktree, git, linked_worktree, main_checkout,
-                                      merge_branch,
+from worktree_cockpit.git.ops import (delete_merged, delete_worktree, git, git_run, linked_worktree, main_checkout,
+                                      overlapping, rebase_onto,
                                       unfinished, unneeded)
 from worktree_cockpit.git.pane import DiffView, GitPanel
 from worktree_cockpit.sessions import (ASK_DIR, COMMIT_PROMPT, COMMIT_TOOLS, TASK_MODEL, age_label, head_branch,
@@ -1473,8 +1473,9 @@ class Cockpit(QMainWindow):
             self.statusBar().showMessage("That session is no longer in the list", 5000)
 
     def accept_task(self, number):
-        """Merge the branch of a task's session into the main checkout, tick the task, and delete the session with
-        its worktree and branch. Nothing is removed unless the merge goes through."""
+        """Rebase the branch of a task's session onto the main checkout and move that up to it, tick the task, and
+        delete the session with its worktree and branch. Conflicts are for the session to resolve, and nothing is
+        removed unless the main checkout has taken the branch in."""
         def refuse(why):
             QMessageBox.warning(self, "Accept task", why)
 
@@ -1489,14 +1490,21 @@ class Cockpit(QMainWindow):
         main, branch = main_checkout(path), head_branch(path)
         if not branch or git(path, "status", "--porcelain", "-uall").strip():
             return refuse("The worktree has files that are not committed. Ask its session to commit them.")
-        into = head_branch(main) or "HEAD"
-        if QMessageBox.question(self, "Accept task", f"Merge {branch} into {into}, then delete the session, its "
-                                "worktree and the branch?\nNothing is pushed.") != QMessageBox.Yes:
-            return
+        onto = git(main, "rev-parse", "HEAD").strip()
+        into = head_branch(main) or onto
         try:
-            merge_branch(main, branch)
+            if files := overlapping(main, branch):
+                return refuse(f"{main} has changes that are not committed in files that {branch} changes too. "
+                              "Commit them first:\n" + "\n".join(files))
+            if QMessageBox.question(self, "Accept task", f"Rebase {branch} onto {into} and move {into} up to it, then "
+                                    "delete the session, its worktree and the branch?\nNothing is pushed."
+                                    ) != QMessageBox.Yes:
+                return
+            if not rebase_onto(path, onto):
+                return self.resolve_conflicts(number, path, into)
+            git_run(main, "merge", "--ff-only", branch)
         except RuntimeError as e:
-            return refuse(f"Could not merge {branch} into {into}, so nothing was changed:\n{e}")
+            return refuse(f"Could not take {branch} into {into}:\n{e}")
         cli_todo.update(number, done=True, state="", session="")
         session = self.sessions[path]
         self.stop_trees(path)
@@ -1517,6 +1525,22 @@ class Cockpit(QMainWindow):
                 refuse(f"{branch} is merged, but its worktree or branch could not be deleted:\n{error}")
 
         self.look(self.deleter, "Deleting worktrees", delete, deleted)
+
+    def resolve_conflicts(self, number, path, into):
+        """Have the session of a task rebase its branch, which does not go through by itself."""
+        prompt = (f"Rebase this branch onto {into} with `git rebase {into}`, resolve the conflicts, run the tests, "
+                  f"then report task {number} again.")
+        running = path in self.terminals and not self.terminals[path].pty.exited
+        self.select(path, prompt)  # which starts Claude with it, if it does not run
+        if running:
+            if not self.idle():
+                QMessageBox.warning(self, "Accept task", f"The branch conflicts with {into}. Its session is not at "
+                                    "its prompt: press Accept again when it is.")
+                return
+            self.send_command(prompt)
+        cli_todo.update(number, state="working", was="review")
+        self.todos.load()
+        self.statusBar().showMessage(f"Conflicts with {into}: the session was asked to resolve them", 10000)
 
     def follow_task(self, path, before, status):
         """Keep the state of the task given to the session in path in step with its Claude."""
