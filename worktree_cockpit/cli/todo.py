@@ -19,6 +19,8 @@ if sys.platform == "win32":
 else:
     import fcntl
 
+KEEP_DONE = 5  # done tasks of each list; the ones finished before them are deleted
+
 
 def retrying(action):
     """Windows refuses to open or replace a file for the moment another process is doing the same."""
@@ -55,7 +57,7 @@ def repo_of(path):
 
 def load():
     """[{"id", "text", "done", "star", "repo"}], all repositories', in the user's order. "star" marks priority;
-    it and "repo" may be missing."""
+    it and "repo" may be missing, and so may "finished", which counts up in the order the tasks were done."""
     try:
         with retrying(lambda: open(os.path.join(cli_new.STATE, "todos.json"))) as f:
             return json.load(f)
@@ -90,11 +92,18 @@ def add(text, repo):
 
 
 def update(number, **fields):
-    """Set text, done or star of one task. False if there is no such task."""
+    """Set text, done or star of one task. False if there is no such task. Finishing one deletes the done tasks
+    of its list beyond the KEEP_DONE finished last."""
     with changing() as todos:
         found = [t for t in todos if t["id"] == number]
         for todo in found:
             todo.update(fields)
+            if fields.get("done"):
+                todo["finished"] = max(t.get("finished", 0) for t in todos) + 1
+                done = [t for t in todos if t["done"] and t.get("repo", "") == todo.get("repo", "")]
+                done.sort(key=lambda t: t.get("finished", 0))  # stable: uncounted ones stay in list order
+                for old in done[:-KEEP_DONE]:
+                    todos.remove(old)
     return bool(found)
 
 

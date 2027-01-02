@@ -1675,3 +1675,14 @@ def test_the_model_for_tasks_is_chosen_in_the_settings(app, monkeypatch):
     window.edit_settings()
     window.edit_settings()
     assert shown == ["sonnet", ""]  # the default, then "Claude's default" as picked
+
+
+def test_todo_list_keeps_only_the_tasks_done_last(app):
+    for text in "abcdefgh":
+        cli_todo.add(text, "one")
+    cli_todo.add("elsewhere", "two")
+    cli_todo.update(9, done=True)
+    for number in (8, 1, 2, 3, 4, 5):  # the order they are done in counts, not the order in the list
+        cli_todo.update(number, done=True)
+    assert [t["text"] for t in cli_todo.tasks("one")] == list("abcdefg")
+    assert [t["text"] for t in cli_todo.tasks("two")] == ["elsewhere"]
