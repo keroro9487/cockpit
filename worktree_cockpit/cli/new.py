@@ -31,7 +31,7 @@ def known_repos():
 
 
 def git_ok(*args):
-    return subprocess.run(["git", *args], capture_output=True).returncode == 0
+    return subprocess.run(["git", *args], stdin=subprocess.DEVNULL, capture_output=True).returncode == 0
 
 
 def main(argv=None):

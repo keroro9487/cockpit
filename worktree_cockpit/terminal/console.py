@@ -41,7 +41,7 @@ if sys.platform == "win32":
         def stop(self, tree=False):
             if tree:  # close() ends only the command itself: what it started, in a window of its own say, lives on
                 try:
-                    subprocess.run(["taskkill", "/PID", str(self.pid), "/T", "/F"], capture_output=True, timeout=10,
+                    subprocess.run(["taskkill", "/PID", str(self.pid), "/T", "/F"], stdin=subprocess.DEVNULL, capture_output=True, timeout=10,
                                    creationflags=subprocess.CREATE_NO_WINDOW)
                 except (OSError, subprocess.TimeoutExpired):
                     pass

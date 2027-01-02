@@ -20,8 +20,8 @@ FAILED = ("FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED", "ERROR")
 def run(cwd, *argv):
     """The finished process, None if the program is missing or did not end in time."""
     try:
-        return subprocess.run(argv, cwd=cwd, capture_output=True, encoding="utf-8", errors="replace",
-                              timeout=TIMEOUT, env={**os.environ, **QUIET}, creationflags=NO_WINDOW)
+        return subprocess.run(argv, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True,
+                              encoding="utf-8", errors="replace", timeout=TIMEOUT, env={**os.environ, **QUIET}, creationflags=NO_WINDOW)
     except (OSError, subprocess.TimeoutExpired):
         return None
 

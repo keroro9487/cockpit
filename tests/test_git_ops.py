@@ -369,3 +369,20 @@ def test_diff_tool_is_the_setting_then_git_then_meld(monkeypatch, tmp_path):
     assert diff_tool(repo, "") == ("--tool=kdiff3", None)
     option, argv = diff_tool(repo, f'"{python}" -I')
     assert option == f'--extcmd="{python}" -I' and argv[1:] == ["-I"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the handle is a Windows one")
+def test_git_runs_when_the_app_has_an_invalid_stdin_handle(tmp_path):
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.GetStdHandle.restype = wintypes.HANDLE
+    kernel32.SetStdHandle.argtypes = [wintypes.DWORD, wintypes.HANDLE]
+    stdin = kernel32.GetStdHandle(-10)
+    kernel32.SetStdHandle(-10, 0x7FFFFFF0)  # no handle of this process
+    try:
+        git_ops.git_run(str(tmp_path), "init", "-q")
+        assert git_ops.git(str(tmp_path), "rev-parse", "--is-inside-work-tree").strip() == "true"
+    finally:
+        kernel32.SetStdHandle(-10, stdin)

@@ -188,7 +188,7 @@ def parse(kind, code, out):
 def kill(process):
     """The process and all it started: a shell that is killed alone leaves its command running."""
     if sys.platform == "win32":
-        subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True, creationflags=NO_WINDOW)
+        subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], stdin=subprocess.DEVNULL, capture_output=True, creationflags=NO_WINDOW)
     else:
         try:
             os.killpg(process.pid, signal.SIGKILL)
