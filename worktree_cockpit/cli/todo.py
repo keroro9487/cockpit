@@ -19,7 +19,7 @@ if sys.platform == "win32":
 else:
     import fcntl
 
-KEEP_DONE = 5  # done tasks of each list; the ones finished before them are deleted
+KEEP_DONE = 3  # done tasks of each list; the ones finished before them are deleted
 
 
 def retrying(action):

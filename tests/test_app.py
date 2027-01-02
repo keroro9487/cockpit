@@ -1684,5 +1684,5 @@ def test_todo_list_keeps_only_the_tasks_done_last(app):
     cli_todo.update(9, done=True)
     for number in (8, 1, 2, 3, 4, 5):  # the order they are done in counts, not the order in the list
         cli_todo.update(number, done=True)
-    assert [t["text"] for t in cli_todo.tasks("one")] == list("abcdefg")
+    assert [t["text"] for t in cli_todo.tasks("one")] == list("cdefg")
     assert [t["text"] for t in cli_todo.tasks("two")] == ["elsewhere"]
