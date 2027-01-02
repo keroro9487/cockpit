@@ -21,10 +21,10 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, 
 from worktree_cockpit import APP, PREVIEW, crash, routines, watch
 from worktree_cockpit.cli import new as cli_new
 from worktree_cockpit.cli import todo as cli_todo
-from worktree_cockpit.git.ops import (delete_merged, delete_worktree, git, git_run, is_ancestor, linked_worktree,
+from worktree_cockpit.git.ops import (delete_merged, delete_worktree, discard_worktree, git, git_run, is_ancestor, linked_worktree,
                                       main_checkout,
                                       rebase_onto,
-                                      unfinished, unneeded)
+                                      unfinished, unneeded, work_at_stake)
 from worktree_cockpit.git.pane import DiffView, GitPanel
 from worktree_cockpit.sessions import (ASK_DIR, COMMIT_PROMPT, COMMIT_TOOLS, TASK_MODEL, age_label, head_branch,
                       branch_of, checkout_for, checkout_of, claude_argv, current_name, has_transcript, last_prompt,
@@ -1561,27 +1561,34 @@ class Cockpit(QMainWindow):
         self.refresh()
 
     def abandon_task(self, number):
-        """Ask, then delete a task that is given up on, with its session and that session's worktree and branch. Work
-        that is only on this machine stays on disk, as when a session is removed."""
+        """Ask, then delete a task that is given up on, with its session and that session's worktree and branch, and
+        whatever work is only there."""
         task = next((t for t in cli_todo.load() if t["id"] == number), {})
         path = task.get("session")
         if not path:
             return
         there = path in self.sessions
-        delete = there and linked_worktree(path) and bool(unneeded(path))
+        delete = there and linked_worktree(path)
         if delete and self.deleter.busy:
             self.statusBar().showMessage("Still deleting the last ones", 3000)
             return
         if not there:
             what = "The task is deleted. Its session is gone already."
         elif delete:
+            try:
+                commits, files = work_at_stake(path)
+                lost = (f"This loses {commits} commit(s) that are nowhere else and {files} uncommitted file(s)."
+                        if commits or files else "It has no work that is only there.")
+            except RuntimeError as e:
+                lost = f"What work would be lost cannot be told: {e}"
             what = (f"The task and its session are deleted, and its Claude is stopped. So is the worktree\n{path}\nwith "
-                    "its local branch and ignored files such as .env. This cannot be undone.")
+                    f"its local branch and ignored files such as .env.\n\n{lost}\nThis cannot be undone.")
         else:
-            what = (f"The task and its session are deleted, and its Claude is stopped. The worktree stays, as it has "
-                    f"work that is only on this machine, or is not one of its own:\n{path}")
-        if QMessageBox.question(self, "Abandon task", f"Abandon this task?\n\n{task['text']}\n\n{what}"
-                                ) != QMessageBox.Yes or there and not self.may_stop_run(path):
+            what = (f"The task and its session are deleted, and its Claude is stopped. The folder stays, as it is not a "
+                    f"worktree of its own:\n{path}")
+        # No is the default: Enter must not lose work
+        if QMessageBox.question(self, "Abandon task", f"Abandon this task?\n\n{task['text']}\n\n{what}",
+                                defaultButton=QMessageBox.No) != QMessageBox.Yes or there and not self.may_stop_run(path):
             return
         cli_todo.remove(number)
         self.todos.load()
@@ -1591,9 +1598,16 @@ class Cockpit(QMainWindow):
         self.stop_trees(path)
         self.remove(path)
         self.refresh()
+
+        def discard():
+            try:
+                note = discard_worktree(path)
+            except (RuntimeError, OSError) as e:
+                return {path: str(e)}, []
+            return {}, [note] if note else []
+
         if doomed:
-            self.look(self.deleter, "Deleting worktrees", lambda: self.delete_worktrees(doomed),
-                      lambda result: self.on_deleted(doomed, *result))
+            self.look(self.deleter, "Deleting worktrees", discard, lambda result: self.on_deleted(doomed, *result))
 
     def accept_task(self, number, confirm=True):
         """Rebase the branch of a task's session onto the main checkout and move that up to it, tick the task, and

@@ -2054,6 +2054,7 @@ def test_abandoning_a_task_removes_its_session_and_worktree(app, monkeypatch, tm
     run("worktree", "add", "-b", "work", tree)
     if unpushed:
         run("commit", "--allow-empty", "-m", "second", cwd=tree)
+        (tmp_path / "tree" / "new.txt").write_text("not committed")
     window = main_window.Cockpit()
     window.sessions[tree] = {"id": "1", "name": "T", "task": 1}
     window.refresh()
@@ -2061,13 +2062,15 @@ def test_abandoning_a_task_removes_its_session_and_worktree(app, monkeypatch, tm
     cli_todo.update(1, state="ask", session=tree)
     monkeypatch.setattr(window, "look", lambda worker, title, work, done: done(work()))
     asked, reply = [], [main_window.QMessageBox.No]
-    monkeypatch.setattr(main_window.QMessageBox, "question", lambda *a: asked.append(a[2]) or reply[0])
+    monkeypatch.setattr(main_window.QMessageBox, "question", lambda *a, **k: asked.append(a[2]) or reply[0])
 
     window.todos.abandon.emit(1)
     assert cli_todo.load() and tree in window.sessions and os.path.isdir(tree)
-    assert ("The worktree stays" in asked[0]) is unpushed
+    lost = "loses 1 commit(s) that are nowhere else and 1 uncommitted file(s)"
+    assert (lost if unpushed else "no work that is only there") in asked[0]
 
     reply[0] = main_window.QMessageBox.Yes
     window.todos.abandon.emit(1)
     assert not cli_todo.load() and tree not in window.sessions
-    assert os.path.isdir(tree) is unpushed
+    assert not os.path.isdir(tree)
+    assert not subprocess.run(["git", "branch", "--list", "work"], cwd=main, capture_output=True, text=True).stdout

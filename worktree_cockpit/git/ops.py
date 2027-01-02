@@ -193,6 +193,36 @@ def delete_worktree(path, merged_head=None):
     return None
 
 
+def work_at_stake(path):
+    """(commits, files) that discard_worktree() would lose: commits that no remote and no other branch has, and files
+    that are not committed."""
+    branch = git(path, "symbolic-ref", "-q", "--short", "HEAD").strip()
+    others = [f"--exclude={branch}"] if branch else []  # for --branches: its own does not keep them
+    commits = int(git_run(path, "rev-list", "--count", "HEAD", "--not", "--remotes", *others, "--branches").strip())
+    return commits, len(git_run(path, "--no-optional-locks", "status", "--porcelain", "-uall").splitlines())
+
+
+def discard_worktree(path):
+    """Delete a linked worktree and its local branch with all the work in them, which cannot be undone. Returns why the
+    branch was kept, else None; raises RuntimeError when the worktree stays."""
+    if not linked_worktree(path):
+        raise RuntimeError("not a worktree of its own")
+    main = main_checkout(path)
+    branch = git(path, "symbolic-ref", "-q", "--short", "HEAD").strip()
+    default = default_remote_branch(path)
+    wait_unused(path)
+    git_run(main, "worktree", "remove", "--force", path)
+    if not branch:
+        return None
+    if default and default.endswith(f"/{branch}"):
+        return f"branch {branch} kept: it is the default branch"
+    try:
+        git_run(main, "branch", "-D", branch)
+    except RuntimeError as e:
+        return f"branch {branch} kept: {e}"
+    return None
+
+
 def parse_log(text):
     commits = []
     for rec in text.split("\x1e"):
