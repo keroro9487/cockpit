@@ -562,6 +562,31 @@ def test_todo_drag_and_star_click(app):
         assert cli_todo.load()[1].get("star") is starred
 
 
+def test_todo_tasks_a_session_is_on_have_their_own_section(app):
+    for text in ("a", "b", "c", "d", "e"):
+        cli_todo.add(text, "")
+    cli_todo.update(2, state="working")
+    cli_todo.update(3, state="queued")
+    cli_todo.update(4, state="review")
+    cli_todo.update(5, done=True)
+    panel = main_window.TodoPanel()
+
+    def rows():
+        items = [panel.list.item(i) for i in range(panel.list.count())]
+        return [item.data(todo_panel.SECTION_ROLE) if item.data(main_window.Qt.UserRole) is None else item.text()
+                for item in items]
+
+    assert rows() == ["In Progress", "b", "d", "To do", "a", "c", "Done", "e"]
+    panel.list.drop_at(panel.list.item(1), 4)  # b, dragged down to a: it stays in progress, behind d
+    assert rows() == ["In Progress", "d", "b", "To do", "a", "c", "Done", "e"]
+    panel.list.drop_at(panel.list.item(5), 0)  # c, dragged to the top: the first of those still to do
+    assert rows() == ["In Progress", "d", "b", "To do", "c", "a", "Done", "e"]
+    cli_todo.update(2, state="")
+    cli_todo.update(4, done=True)
+    panel.load()
+    assert rows() == ["c", "a", "b", "Done", "d", "e"]
+
+
 def test_font_setting_is_kept_on_ok_and_restored_on_cancel(app, monkeypatch, tmp_path):
     monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
     monkeypatch.setattr(main_window.Terminal, "font_choice", main_window.Terminal.font_choice)
@@ -1438,7 +1463,7 @@ def test_a_task_given_to_claude_is_followed_to_its_report(app, monkeypatch, tmp_
     assert cli_todo.tasks("one")[0]["state"] == "ask"
     cli_todo.main(["report", str(number), "Done: it\nTested: yes"])
     panel.load()
-    item = panel.list.item(0)
+    item = panel.list.item(1)  # below the "In Progress" separator
     assert item.data(todo_panel.STATE_ROLE) == "review" and item.text() == "fix the login"
     panel.open_task(number)
     assert panel.report.text() == "Done: it\nTested: yes"

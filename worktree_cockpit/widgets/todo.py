@@ -16,6 +16,8 @@ from worktree_cockpit.widgets.icons import star_icon
 
 STAR_ROLE = Qt.UserRole + 1  # Qt.UserRole holds the task id
 STATE_ROLE = Qt.UserRole + 2  # the state of a task that was given to Claude, "" for any other
+SECTION_ROLE = Qt.UserRole + 3  # the title of a separator row
+IN_PROGRESS = ("starting", "working", "ask", "review")  # a session has it; a queued one still waits with the others
 STATES = {  # what its card says under the text, and in which color of the theme
     "queued": ("Queued for Claude", "muted"), "starting": ("Starting…", "muted"),
     "failed": ("Could not start", "red"), "working": ("Claude is working on it", "accent"),
@@ -29,7 +31,7 @@ AI_ARGS = ["-p", "--model", "haiku", "--safe-mode", "--tools", "", "--no-session
 
 
 class TodoDelegate(QStyledItemDelegate):
-    """Draws each task as a card with a clickable star, and the separator above the finished ones."""
+    """Draws each task as a card with a clickable star, and the separators of the sections."""
 
     def __init__(self, panel):
         super().__init__(panel)
@@ -68,8 +70,9 @@ class TodoDelegate(QStyledItemDelegate):
             return
         painter.save()
         painter.setPen(QColor(theme.current.muted))
-        text = painter.boundingRect(option.rect, Qt.AlignCenter, "Done")
-        painter.drawText(option.rect, Qt.AlignCenter, "Done")
+        title = index.data(SECTION_ROLE)
+        text = painter.boundingRect(option.rect, Qt.AlignCenter, title)
+        painter.drawText(option.rect, Qt.AlignCenter, title)
         y = option.rect.center().y()
         painter.drawLine(option.rect.left() + 4, y, text.left() - 6, y)
         painter.drawLine(text.right() + 6, y, option.rect.right() - 4, y)
@@ -135,15 +138,29 @@ class TodoList(QListWidget):
         event.accept()
 
     def drop_at(self, item, row):
-        """Move item's task in front of the task shown at row or, below the separator, the next one."""
-        if item and item.data(Qt.UserRole) is not None:
-            after = (self.item(i).data(Qt.UserRole) for i in range(row, self.count()))
-            cli_todo.move(item.data(Qt.UserRole), next((n for n in after if n is not None), None))
-            self.parent().load()
+        """Move item's task to row, but not out of its section: the task's state decides that."""
+        if not item or item.data(Qt.UserRole) is None:
+            return
+        section, own = [], self.row(item)
+        for step in (range(own - 1, -1, -1), range(own + 1, self.count())):  # to the separator above, and below
+            for i in step:
+                if self.item(i).data(Qt.UserRole) is None:
+                    break
+                section.append(i)
+        section.sort()
+        ids = [self.item(i).data(Qt.UserRole) for i in section]
+        place = sum(i < row for i in section)
+        if place < len(ids):
+            cli_todo.move(item.data(Qt.UserRole), ids[place])
+        elif ids:  # the end of the section: behind its last task
+            order = [t["id"] for t in cli_todo.load() if t["id"] != item.data(Qt.UserRole)]
+            behind = order[order.index(ids[-1]) + 1:]
+            cli_todo.move(item.data(Qt.UserRole), behind[0] if behind else None)
+        self.parent().load()
 
 
 class TodoPanel(QWidget):
-    """The to-do list of one repository: tick to finish, double-click to change, drag to reorder, click the star (or S), Del to delete."""
+    """The to-do list of one repository, the tasks a session is on first: tick to finish, double-click to change, drag to reorder, click the star (or S), Del to delete."""
 
     counted = Signal(int, str)  # how many tasks are still open, and the name of whose they are
     go = Signal(str)  # show the session in this folder
@@ -204,18 +221,27 @@ class TodoPanel(QWidget):
         current = self.list.currentItem() and self.list.currentItem().data(Qt.UserRole)
         done = [t for t in todos if t["done"]]
         self.counted.emit(len(todos) - len(done), os.path.basename(self.repo) or "no repository")
-        rows = [t for t in todos if not t["done"]] + ([None] + done if done else [])  # None: the separator
+        busy = [t for t in todos if not t["done"] and t.get("state") in IN_PROGRESS]
+        waiting = [t for t in todos if not t["done"] and t.get("state") not in IN_PROGRESS]
+        rows = []  # a string is the separator above a section
+        if busy:
+            rows += ["In Progress", *busy]
+        if waiting:
+            rows += (["To do"] if busy else []) + waiting  # alone at the top it needs no title
+        if done:
+            rows += ["Done", *done]
         self.list.blockSignals(True)
         while self.list.count() > len(rows):
             self.list.takeItem(self.list.count() - 1)
         for row, todo in enumerate(rows):
             item = self.list.item(row) or QListWidgetItem(self.list)
-            if todo is None:
+            if isinstance(todo, str):
                 item.setFlags(Qt.NoItemFlags)
                 for role in (Qt.UserRole, STAR_ROLE, STATE_ROLE, Qt.CheckStateRole, Qt.BackgroundRole,
                              Qt.ForegroundRole):
                     item.setData(role, None)
                 item.setText("")
+                item.setData(SECTION_ROLE, todo)
                 continue
             item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsEditable | Qt.ItemIsUserCheckable
                           | Qt.ItemIsDragEnabled)
@@ -275,9 +301,10 @@ class TodoPanel(QWidget):
 
     def show_new(self):
         self.load()
-        last = sum(not t["done"] for t in cli_todo.tasks(self.repo)) - 1  # the new task ends the open ones
-        if last >= 0:
-            self.list.scrollToItem(self.list.item(last))
+        new = max((t["id"] for t in cli_todo.tasks(self.repo)), default=None)
+        for row in range(self.list.count()):
+            if new is not None and self.list.item(row).data(Qt.UserRole) == new:
+                self.list.scrollToItem(self.list.item(row))
 
     def on_changed(self, item):
         fields = {"done": item.checkState() == Qt.Checked}
