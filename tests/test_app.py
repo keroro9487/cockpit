@@ -202,6 +202,27 @@ def test_sessions_are_kept_and_nothing_runs_until_picked(app, monkeypatch, tmp_p
     assert list(window.sessions) == ["/tmp/a"] and window.list.count() == 2
 
 
+def test_sessions_of_tasks_have_their_own_section(app, monkeypatch):
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    window = main_window.Cockpit()
+    texts = lambda: [window.list.item(i).text().partition("\n")[0] for i in range(window.list.count())]
+    window.sessions = {"/tmp/t": {"id": "1", "name": "T", "task": 1}, "/tmp/a": {"id": "2", "name": "A"}}
+    window.refresh()
+    window.sessions["/tmp/b"] = {"id": "3", "name": "B"}
+    window.refresh()
+    assert texts() == ["Ask", "A", "B", "TODO", "T"]
+    shown = []
+    monkeypatch.setattr(window, "select", shown.append)
+    window.current = "/tmp/b"
+    window.list.setCurrentRow(2)
+    window.step_session(1)
+    assert shown == ["/tmp/t"]  # not the title
+    window.current = None
+    window.remove("/tmp/t")
+    window.refresh()
+    assert texts() == ["Ask", "A", "B"]
+
+
 def test_resume_only_a_conversation_that_exists(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))  # what Windows reads

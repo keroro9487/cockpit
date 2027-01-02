@@ -26,7 +26,7 @@ new terminal.
   **Give to Claude**: a session does it in its own worktree, without pushing, on Sonnet unless the settings
   name another model. Two such tasks run at a time, starred ones first. The card shows its state: queued, working,
   needs you or ready to review. Click that line for the session and its report. **Accept** merges its branch into the main
-  checkout, ticks the task and deletes the session and worktree. Nothing is pushed.
+  checkout, ticks the task and deletes the session and worktree. Nothing is pushed. These sessions are listed last, under **TODO**.
 - **Unfinished work** (hourglass): uncommitted and unpushed work of every repository used in the app (not stashes).
 - **Finished sessions** (branch merged, deleted or folder gone) are marked **can remove**; nothing is removed by
   itself. Removing can also delete the worktree and local branch. Worktrees with uncommitted or unpushed work are

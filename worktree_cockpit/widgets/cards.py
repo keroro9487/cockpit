@@ -15,9 +15,20 @@ class SessionDelegate(QStyledItemDelegate):
     PROGRESS = Qt.UserRole + 1
 
     def sizeHint(self, option, index):
-        return QSize(0, 2 * QFontMetrics(option.font).height() + 22)
+        lines = 2 if index.flags() & Qt.ItemIsEnabled else 1  # a section's title has no second line
+        return QSize(0, lines * QFontMetrics(option.font).height() + 22 * lines // 2)
 
     def paint(self, painter, option, index):
+        if not index.flags() & Qt.ItemIsEnabled:  # the title of a section, over a line
+            painter.save()
+            painter.setPen(QColor(theme.current.muted))
+            area = option.rect.adjusted(10, 0, -10, -3)
+            painter.drawText(area, Qt.AlignBottom, index.data(Qt.DisplayRole))
+            left = area.left() + QFontMetrics(option.font).horizontalAdvance(index.data(Qt.DisplayRole)) + 8
+            middle = area.bottom() - QFontMetrics(option.font).height() // 2
+            painter.drawLine(left, middle, area.right(), middle)
+            painter.restore()
+            return
         name, _, detail = index.data(Qt.DisplayRole).partition("\n")
         doing, _, state = detail.partition(" · ")
         color = index.data(Qt.ForegroundRole).color()

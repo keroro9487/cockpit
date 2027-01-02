@@ -45,6 +45,7 @@ from worktree_cockpit.widgets.todo import TodoPanel
 
 POLL_MS = 2000
 WATCH_MINUTES = 5  # unless set: how often a repository's worktrees are looked at: it fetches, and asks GitHub
+TODO_HEADER = "todo"  # the row above the sessions that were given a task of a to-do list
 MAX_TASKS = 2  # queued tasks of the to-do lists that are worked on at once
 ASK = "ask"  # the key of the side chat's row, where a session's is its worktree (an absolute path)
 
@@ -885,12 +886,23 @@ class Cockpit(QMainWindow):
         found_routines = routines.load()
         flagged = {os.path.normcase(folder) for r in found_routines for folder, result in r["results"].items()
                    if result["state"] in routines.BAD}
+        header = items.get(TODO_HEADER)
+        if not any("task" in s for s in self.sessions.values()):
+            if header:
+                self.list.takeItem(self.list.row(header))
+                header = None
+        elif not header:
+            header = QListWidgetItem("TODO")
+            header.setData(Qt.UserRole, TODO_HEADER)
+            header.setFlags(Qt.NoItemFlags)  # not one to click or to step to
+            self.list.addItem(header)
         for path, session in [(ASK, None), *self.sessions.items()]:
             item = items.get(path)
-            if not item:  # new ones go to the end: rows never move under the mouse
+            if not item:  # new ones go to the end of their section: rows of a section never change order
                 item = QListWidgetItem()
                 item.setData(Qt.UserRole, path)
-                self.list.addItem(item)
+                above = header and "task" not in (session or {})
+                self.list.insertItem(self.list.row(header) if above else self.list.count(), item)
             entry = self.live(path)
             if entry and session:  # /clear and /resume change the conversation, so remember the latest one
                 latest = {"id": entry.get("sessionId", session["id"]), "name": entry.get("name") or session["name"]}
@@ -936,9 +948,10 @@ class Cockpit(QMainWindow):
         return age_label(time.monotonic() - since) if status else ""
 
     def step_session(self, step):
-        count = self.list.count()
-        row = self.list.currentRow() if self.current else (-1 if step > 0 else count)
-        self.select(self.list.item((row + step) % count).data(Qt.UserRole))
+        items = map(self.list.item, range(self.list.count()))
+        paths = [item.data(Qt.UserRole) for item in items if item.data(Qt.UserRole) != TODO_HEADER]
+        row = paths.index(self.current) if self.current in paths else (-1 if step > 0 else len(paths))
+        self.select(paths[(row + step) % len(paths)])
 
     def last_session(self):
         """Back to the session shown before this one; again returns."""
@@ -962,7 +975,7 @@ class Cockpit(QMainWindow):
 
     def session_menu(self, pos):
         item = self.list.itemAt(pos)
-        if not item or item.data(Qt.UserRole) == ASK:
+        if not item or item.data(Qt.UserRole) in (ASK, TODO_HEADER):
             return
         path = item.data(Qt.UserRole)
         menu = QMenu(self)
