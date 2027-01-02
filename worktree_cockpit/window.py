@@ -575,10 +575,9 @@ class Cockpit(QMainWindow):
             if self.manage:
                 self.manage.accept()
             self.select(data[1])
-        elif data[0] == "notice":
+        elif data[0] == "notice":  # reading it keeps it: a click is too easily made to take it away
             if link := re.search(r"https?://\S+", data[2]):
                 QDesktopServices.openUrl(QUrl(link[0]))
-            self.see_notice(*data[1:])
         else:
             self.show_result(data[1], data[2], parent)
 

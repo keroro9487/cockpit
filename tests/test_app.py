@@ -9,7 +9,7 @@ import pytest
 from PySide6.QtCore import QPoint, QPointF, QSettings, Qt
 from PySide6.QtGui import QAction, QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QStyleOptionViewItem
+from PySide6.QtWidgets import QApplication, QMenu, QStyleOptionViewItem
 
 from worktree_cockpit import crash, rename, routines, sessions, watch
 from worktree_cockpit import window as main_window
@@ -1319,7 +1319,7 @@ def test_watch_tab_shows_only_the_problems_of_the_repository_on_screen(runnable)
     assert window.current == runnable.tree
 
 
-def test_notices_are_shown_until_seen_and_only_the_newest_kept(runnable, monkeypatch):
+def test_notices_stay_until_marked_as_seen_and_only_the_newest_are_kept(runnable, monkeypatch):
     window = runnable.window
     opened = []
     monkeypatch.setattr(main_window.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
@@ -1331,7 +1331,11 @@ def test_notices_are_shown_until_seen_and_only_the_newest_kept(runnable, monkeyp
     rows, _ = window.watch_panel.shown
     assert len(rows) == 5 and not any(row[4] for row in rows) and window.lower.tabText(1) == "Watch (5)"
     window.open_row(rows[0][0])
-    assert opened == ["http://x/0"] and len(window.watch_panel.shown[0]) == 4
+    assert opened == ["http://x/0"] and len(window.watch_panel.shown[0]) == 5
+    menu = QMenu()
+    window.row_menu(rows[0][0], menu)
+    menu.actions()[0].trigger()
+    assert len(window.watch_panel.shown[0]) == 4
     routines.add_notices(number, "NOTICE: v0 http://x/0")  # seen, and still kept: no news again
     window.refresh()
     assert len(window.watch_panel.shown[0]) == 4
