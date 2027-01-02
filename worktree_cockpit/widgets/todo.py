@@ -237,6 +237,8 @@ class TodoList(QListWidget):
         pos = event.position().toPoint()
         target = self.itemAt(pos)
         row = self.count() if target is None else self.row(target) + (pos.y() > self.visualItemRect(target).center().y())
+        if target is not None and target.data(SECTION_ROLE) == cli_todo.IN_PROGRESS and target.data(Qt.UserRole) is None:
+            row = self.row(target) + 1  # its upper half means the section too, not the end of the one above
         self.drop_at(self.currentItem(), row)
         event.setDropAction(Qt.IgnoreAction)  # the file has the new order; Qt must not move or remove rows
         event.accept()
@@ -247,11 +249,14 @@ class TodoList(QListWidget):
                      if self.item(i).data(Qt.UserRole) is None), None)
 
     def drop_at(self, item, row):
-        """Move item's task to row. Only between the backlog and To do can it leave its section: elsewhere the task's
-        state decides that."""
+        """Move item's task to row. It can leave its section only between the backlog and To do, and from those to In
+        Progress, which starts it: elsewhere the task's state decides that."""
         if not item or item.data(Qt.UserRole) is None:
             return
         own, target = self.section_at(self.row(item)), self.section_at(max(row - 1, 0))
+        if target == cli_todo.IN_PROGRESS and own in (cli_todo.BACKLOG, cli_todo.TODO):
+            self.parent().start(item.data(Qt.UserRole))
+            return
         if target != own and {own, target} == {cli_todo.BACKLOG, cli_todo.TODO}:
             ids = [self.item(i).data(Qt.UserRole) for i in range(row, self.count()) if self.section_at(i) == target]
             if cli_todo.place(item.data(Qt.UserRole), target):
@@ -286,6 +291,7 @@ class TodoPanel(QWidget):
     auto_changed = Signal(str, bool)  # whether the app may start the tasks of that repository by itself
     accept = Signal(int)  # take in the work of this task, which is ready to review
     stop = Signal(int)  # have Claude leave this task
+    start_now = Signal()  # a task was asked to start without waiting
 
     def __init__(self):
         super().__init__()
@@ -356,11 +362,12 @@ class TodoPanel(QWidget):
         current = self.list.currentItem() and self.list.currentItem().data(Qt.UserRole)
         self.counted.emit(sum(not t["done"] for t in todos), os.path.basename(self.repo) or "no repository")
         found = {title: [t for t in todos if cli_todo.section(t) == title] for title in SECTIONS}
-        # with a task in one of the two, both are there to drag it to
-        pair = (cli_todo.TODO, cli_todo.BACKLOG) if self.repo and (found[cli_todo.TODO] or found[cli_todo.BACKLOG]) else ()
+        # with a task in Backlog or To do, both are there to drag it to, and In Progress, which starts it
+        targets = ((cli_todo.BACKLOG, cli_todo.TODO, cli_todo.IN_PROGRESS)
+                   if self.repo and (found[cli_todo.TODO] or found[cli_todo.BACKLOG]) else ())
         rows = []  # a string is the separator above a section
         for title, its in found.items():
-            if its or title in pair:
+            if its or title in targets:
                 rows += [title, *its]
         self.list.blockSignals(True)
         while self.list.count() > len(rows):
@@ -499,6 +506,13 @@ class TodoPanel(QWidget):
     def give(self, number, now=False):
         """Move a task to To do, where the app starts a session for it: once the user is idle, or now."""
         cli_todo.place(number, cli_todo.TODO, now, drop_session=True)
+        self.load()
+
+    def start(self, number):
+        """Have the app start a task of the backlog or To do at once, or as soon as a place is free. Not one that still
+        has a session: a drag must not drop that and its report."""
+        if self.repo and cli_todo.place(number, cli_todo.TODO, now=True):
+            QTimer.singleShot(0, self, self.start_now.emit)  # not from within the drop: starting may open a dialog
         self.load()
 
     def back(self, number):

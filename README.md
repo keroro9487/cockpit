@@ -27,7 +27,8 @@ new terminal.
   for it in its own worktree, without pushing, on Sonnet unless the settings name another model. It does so once none
   of your own sessions has been at work for 10 minutes (see the settings), two tasks at a time, starred ones first,
   until To do is empty or you are back at work; with 3 tasks of a repository waiting for you, it starts no more of
-  them. The title of To do says what it waits for. **Start now** in the right-click menu waits only for a free place.
+  them. The title of To do says what it waits for. **Start now** in the right-click menu waits only for a free place, and so does dragging a task from the Backlog
+  or To do onto **In Progress**.
   **Auto** turns the pickup off for a repository. The card shows a task's state: queued, working, needs
   you or ready to review. A task that a session is on is under **In Progress** (each list keeps the 3 finished last; older done tasks are deleted). Press **Review** or **Answer** on its card for the session and its report. **Stop**, on a card that is working or needs you, ends that Claude and puts the task back in the backlog; the session and worktree stay, and **Reconnect to its session** in the right-click menu takes it up again. **Accept**, in that report or in the right-click
   menu of a task that is ready to review, rebases its branch

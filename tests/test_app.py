@@ -7,8 +7,8 @@ import time
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import QPoint, QPointF, QSettings, Qt
-from PySide6.QtGui import QAction, QWheelEvent
+from PySide6.QtCore import QMimeData, QPoint, QPointF, QSettings, Qt
+from PySide6.QtGui import QAction, QDropEvent, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu, QStyleOptionViewItem
 
@@ -539,7 +539,7 @@ def test_todo_list_per_repository(app, capsys, monkeypatch, tmp_path):
     panel = main_window.TodoPanel()
     panel.list.setCurrentRow(0)
     panel.set_repo(cli_todo.repo_of(main))
-    assert [panel.list.item(i).text() for i in range(panel.list.count())] == ["", "here", ""]  # between Backlog and To do
+    assert [panel.list.item(i).text() for i in range(panel.list.count())] == ["", "here", "", ""]  # Backlog, To do, In Progress
     assert panel.list.currentItem() is None
 
 
@@ -678,6 +678,38 @@ def test_todo_tasks_a_session_is_on_have_their_own_section(app):
     panel.load()
     panel.list.drop_at(panel.list.item(1), 3)  # a drag must not drop the session it still has
     assert rows()[1] == "a" and next(t for t in cli_todo.load() if t["id"] == 1)["session"] == "untracked"
+
+
+def test_todo_dragging_to_in_progress_starts_a_task(app):
+    for text in ("a", "b", "c"):
+        cli_todo.add(text, "one")
+    cli_todo.update(2, state="queued")
+    cli_todo.update(3, session="untracked")
+    panel = todo_panel.TodoPanel()
+    panel.set_repo("one")
+    panel.resize(300, 600)
+    panel.show()
+    started = []
+    panel.start_now.connect(lambda: started.append(True))
+    task = lambda number: next(t for t in cli_todo.load() if t["id"] == number)
+
+    def find(role, value):
+        return next(panel.list.item(i) for i in range(panel.list.count()) if panel.list.item(i).data(role) == value)
+
+    def drag(number):  # onto the upper half of the In Progress separator, which is there with nothing in it
+        panel.list.setCurrentItem(find(main_window.Qt.UserRole, number))
+        rect = panel.list.visualItemRect(find(todo_panel.SECTION_ROLE, "In Progress"))
+        event = QDropEvent(QPointF(rect.center().x(), rect.top() + 1), main_window.Qt.MoveAction, QMimeData(),
+                           main_window.Qt.LeftButton, main_window.Qt.NoModifier)
+        panel.list.dropEvent(event)
+        app.processEvents()
+
+    for number in (1, 2):  # from the backlog, and from To do
+        drag(number)
+        assert task(number)["state"] == "queued" and task(number)["now"]
+    assert len(started) == 2
+    drag(3)  # a drag must not drop the session it still has
+    assert task(3)["session"] == "untracked" and not task(3).get("state") and len(started) == 2
 
 
 def test_font_setting_is_kept_on_ok_and_restored_on_cancel(app, monkeypatch, tmp_path):
@@ -1989,3 +2021,17 @@ def test_todo_list_keeps_only_the_tasks_done_last(app):
         cli_todo.update(number, done=True)
     assert [t["text"] for t in cli_todo.tasks("one")] == list("cdefg")
     assert [t["text"] for t in cli_todo.tasks("two")] == ["elsewhere"]
+
+
+def test_a_task_dragged_to_in_progress_gets_a_session_at_once(app, monkeypatch):
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    monkeypatch.setattr(main_window, "git", lambda *args: "")
+    cli_todo.add("fix", "one")
+    window = main_window.Cockpit()
+    asked = []
+    monkeypatch.setattr(window, "new_session", lambda *args, **kwargs: asked.append(args))
+    window.todos.set_repo("one")
+    window.todos.start(1)
+    app.processEvents()
+    assert [args[2:] for args in asked] == [("fix", 1)]
+    assert cli_todo.load()[0]["state"] == "starting"

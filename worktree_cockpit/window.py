@@ -173,6 +173,7 @@ class Cockpit(QMainWindow):
         self.todos.go.connect(self.go_to_task)
         self.todos.accept.connect(self.accept_task)
         self.todos.stop.connect(self.stop_task)
+        self.todos.start_now.connect(self.take_task)
         self.todos.auto_of = lambda repo: repo not in self.auto_off
         self.todos.note_of = self.pickup_note
         self.todos.auto_changed.connect(self.set_auto)
@@ -1503,6 +1504,7 @@ class Cockpit(QMainWindow):
         if git(repo, "for-each-ref", f"refs/heads/{branch}"):  # not into work that is there already
             branch = f"{branch}_{task['id']}"
         cli_todo.update(task["id"], state="starting", now=False)
+        self.todos.load()
         self.asking = True  # as for a request: new_session() may ask for the folder or show an error
         try:
             self.new_session(repo, branch, task["text"], task["id"], background=True)
