@@ -583,7 +583,7 @@ def test_todo_cards_have_buttons_to_give_and_review(app):
                     if panel.list.item(i).data(main_window.Qt.UserRole) == number)
 
     assert {n: row(n).data(todo_panel.ACTION_ROLE) for n in (first, reviewed, busy, untracked, finished)} == {
-        first: ["Mark done", "Give to Claude"], reviewed: ["Review"], busy: [], untracked: ["Mark done"],
+        first: ["Give to Claude"], reviewed: ["Review"], busy: [], untracked: [],
         finished: ["Undo"]}
 
     def click(number, label):
@@ -600,10 +600,16 @@ def test_todo_cards_have_buttons_to_give_and_review(app):
     next(b for b in panel.report.buttons() if b.text() == "Accept").click()  # it is in the report instead
     assert accepted == [reviewed]
     click(first, "Give to Claude")
-    assert cli_todo.tasks("one")[0]["state"] == "queued" and row(first).data(todo_panel.ACTION_ROLE) == ["Mark done"]
-    for label, done in (("Mark done", True), ("Undo", False)):
-        click(untracked, label)
-        assert next(t for t in cli_todo.tasks("one") if t["id"] == untracked)["done"] is done
+    assert cli_todo.tasks("one")[0]["state"] == "queued" and row(first).data(todo_panel.ACTION_ROLE) == []
+    is_done = lambda: next(t for t in cli_todo.tasks("one") if t["id"] == untracked)["done"]
+    panel.activateWindow()  # the report box took the focus, and Space works only on the focused list
+    panel.list.setFocus()
+    app.processEvents()
+    panel.list.setCurrentItem(row(untracked))
+    QTest.keyClick(panel.list, main_window.Qt.Key_Space)
+    assert is_done()
+    click(untracked, "Undo")
+    assert not is_done()
     assert panel.list.state() != todo_panel.QAbstractItemView.EditingState
 
 

@@ -175,7 +175,7 @@ class TodoDelegate(QStyledItemDelegate):
             label = next((k for k, rect in card.buttons.items() if rect.contains(pos)), None)
             if label:
                 if released:
-                    act = {DONE: self.panel.finish, UNDO: self.panel.reopen, GIVE: self.panel.give,
+                    act = {UNDO: self.panel.reopen, GIVE: self.panel.give,
                            REVIEW: self.panel.open_task, ANSWER: self.panel.open_task}[label]
                     number = index.data(Qt.UserRole)  # later: all change the list that is handling this click
                     QTimer.singleShot(0, self.panel, lambda: act(number))
@@ -242,7 +242,7 @@ class TodoList(QListWidget):
 
 
 class TodoPanel(QWidget):
-    """The to-do list of one repository, those to do first, then those a session is on, then the done ones: Mark done (or Space) to finish, double-click to change, drag to reorder, click the star (or S), Del to delete."""
+    """The to-do list of one repository, those to do first, then those a session is on, then the done ones: Space or the right-click menu to finish, double-click to change, drag to reorder, click the star (or S), Del to delete."""
 
     counted = Signal(int, str)  # how many tasks are still open, and the name of whose they are
     go = Signal(str)  # show the session in this folder
@@ -339,9 +339,8 @@ class TodoPanel(QWidget):
             # Not for a task that Stop tracking left with a session: one click would drop it and its report
             give = (self.repo and not todo["done"] and (state == "failed" or not state and not todo.get("session")))
             action = {"review": [REVIEW], "ask": [ANSWER]}.get(state, [GIVE] if give else [])
-            # No Mark done while a session is on the task: it would not merge the work. Space and the menu still do it
-            finish = [UNDO] if todo["done"] else [] if state in IN_PROGRESS else [DONE]
-            item.setData(ACTION_ROLE, [*finish, *action])
+            # No Mark done button: on a task a session is on it would not merge the work. Space and the menu still do it
+            item.setData(ACTION_ROLE, [UNDO] if todo["done"] else action)
             item.setToolTip(todo.get("report", ""))
             item.setData(Qt.BackgroundRole, QColor(theme.current.star_bg) if lit else None)
             item.setData(Qt.ForegroundRole, QColor(theme.current.muted) if todo["done"]
@@ -470,7 +469,7 @@ class TodoPanel(QWidget):
                 if not state and task.get("session"):
                     menu.addAction("Reconnect to its session").triggered.connect(lambda: self.reconnect(number))
                 menu.addAction("Give to Claude").triggered.connect(lambda: self.give(number))
-            if state in IN_PROGRESS:  # its card has no button for this
+            if UNDO not in item.data(ACTION_ROLE):  # a card has no button for this
                 menu.addAction(DONE).triggered.connect(lambda: self.finish(number))
             star = not item.data(STAR_ROLE)
             menu.addAction("Star" if star else "Unstar").triggered.connect(
