@@ -138,14 +138,6 @@ def wait_unused(path):
     raise RuntimeError("another program is using the folder")
 
 
-def overlapping(repo, branch):
-    """The files with changes in repo that are not committed, which branch changes too."""
-    def names(*args):
-        return set(filter(None, git_run(repo, *args, "-z").split("\0")))
-    mine = names("diff", "--name-only", "--no-renames", "HEAD") | names("ls-files", "--others", "--exclude-standard")
-    return sorted(mine & names("diff", "--name-only", "--no-renames", f"HEAD...{branch}"))
-
-
 def rebase_onto(path, onto):
     """Rebase what path has checked out onto that commit. False, and path as it was, if it stops at a conflict."""
     try:

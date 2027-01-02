@@ -27,7 +27,8 @@ new terminal.
   another model. Two such tasks run at a time, starred ones first. The card shows its state: queued, working, needs
   you or ready to review. A task that a session is on moves to the **In Progress** section at the top. Click that
   line for the session and its report. **Accept**, on the card of a task that is ready to review, rebases its branch
-  onto the main checkout and fast-forwards that (conflicts go back to the session, and it is accepted once they are
+  onto the main checkout and fast-forwards that, keeping
+  what is not committed there (conflicts go back to the session, and it is accepted once they are
   resolved), ticks the task and deletes the session and worktree. Nothing is pushed. These sessions are listed last,
   under **DELEGATED**.
 - **Unfinished work** (hourglass): uncommitted and unpushed work of every repository used in the app (not stashes).

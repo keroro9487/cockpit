@@ -22,7 +22,7 @@ from worktree_cockpit.cli import new as cli_new
 from worktree_cockpit.cli import todo as cli_todo
 from worktree_cockpit.git.ops import (delete_merged, delete_worktree, git, git_run, is_ancestor, linked_worktree,
                                       main_checkout,
-                                      overlapping, rebase_onto,
+                                      rebase_onto,
                                       unfinished, unneeded)
 from worktree_cockpit.git.pane import DiffView, GitPanel
 from worktree_cockpit.sessions import (ASK_DIR, COMMIT_PROMPT, COMMIT_TOOLS, TASK_MODEL, age_label, head_branch,
@@ -1494,19 +1494,20 @@ class Cockpit(QMainWindow):
         onto = git(main, "rev-parse", "HEAD").strip()
         into = head_branch(main) or onto
         try:
-            if files := overlapping(main, branch):
-                return refuse(f"{main} has changes that are not committed in files that {branch} changes too. "
-                              "Commit them first:\n" + "\n".join(files))
             if confirm and QMessageBox.question(self, "Accept task", f"Rebase {branch} onto {into} and move {into} up to it, then "
                                     "delete the session, its worktree and the branch?\nNothing is pushed."
                                     ) != QMessageBox.Yes:
                 return
             if not rebase_onto(path, onto):
                 return self.resolve_conflicts(number, path, into, onto)
-            git_run(main, "merge", "--ff-only", branch)
+            git_run(main, "merge", "--ff-only", "--autostash", branch)  # what is not committed there stays so
+            clashed = git(main, "diff", "--name-only", "--diff-filter=U").strip()
         except RuntimeError as e:
             return refuse(f"Could not take {branch} into {into}:\n{e}")
         cli_todo.update(number, done=True, state="", session="")
+        if clashed:
+            refuse(f"{branch} is merged, but what was not committed in {main} conflicts with it. Resolve these there; "
+                   f"git also keeps your changes in a stash:\n{clashed}")
         session = self.sessions[path]
         self.stop_trees(path)
         self.remove(path)

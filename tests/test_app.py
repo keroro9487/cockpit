@@ -1555,7 +1555,7 @@ def test_the_state_of_a_task_follows_its_session(app, monkeypatch, tmp_path):
     assert after("busy", "idle") == "review"
 
 
-@pytest.mark.parametrize("case", ["clean", "conflict", "uncommitted"])
+@pytest.mark.parametrize("case", ["clean", "conflict", "uncommitted", "edited", "clash"])
 def test_accepting_a_task_merges_and_cleans_up(app, monkeypatch, tmp_path, case):
     monkeypatch.setattr(cli_new, "STATE", str(tmp_path / "state"))
     monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
@@ -1577,10 +1577,14 @@ def test_accepting_a_task_merges_and_cleans_up(app, monkeypatch, tmp_path, case)
     subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
     run(repo, "config", "user.name", "t")
     run(repo, "config", "user.email", "t@t")
-    commit(repo, "a", "a")
+    commit(repo, "a", "1\n2\n3\n4\n5\n")
     run(repo, "worktree", "add", "-qb", "task", path)
     commit(path, "b", "theirs")
     commit(repo, "b" if case == "conflict" else "c", "ours")
+    if case in ("edited", "clash"):
+        commit(path, "a", "1\n2\n3\n4\nfive\n")
+        with open(os.path.join(repo, "a"), "w") as f:  # not committed, on another line or on the same one
+            f.write("one\n2\n3\n4\n5\n" if case == "edited" else "1\n2\n3\n4\ncinco\n")
     if case == "uncommitted":
         with open(os.path.join(repo, "b"), "w") as f:
             f.write("half done")
@@ -1596,8 +1600,16 @@ def test_accepting_a_task_merges_and_cleans_up(app, monkeypatch, tmp_path, case)
 
     task = cli_todo.tasks("one")[0]
     branches = subprocess.run(["git", "-C", repo, "branch", "--list", "task"], capture_output=True, check=True).stdout
-    if case == "clean":
-        assert not warned and task["done"] and os.path.isfile(os.path.join(repo, "b"))
+    if case in ("clean", "edited", "clash"):
+        assert task["done"] and os.path.isfile(os.path.join(repo, "b"))
+        with open(os.path.join(repo, "a")) as f:
+            text = f.read()
+        if case == "edited":
+            assert text == "one\n2\n3\n4\nfive\n"
+        if case == "clash":
+            assert "cinco" in text and "five" in text and warned[0].endswith("\na")
+        else:
+            assert not warned
         assert not os.path.exists(path) and path not in window.sessions and not branches
         return
     assert not task["done"] and os.path.isdir(path) and path in window.sessions and branches
@@ -1612,7 +1624,7 @@ def test_accepting_a_task_merges_and_cleans_up(app, monkeypatch, tmp_path, case)
         app.processEvents()
         assert cli_todo.tasks("one")[0]["done"] and not os.path.exists(path) and not warned
     else:
-        assert warned and warned[0].endswith("\nb") and task["state"] == "review" and not asked
+        assert warned and "\tb\n" in warned[0] and task["state"] == "review" and not asked
 
 
 def test_a_task_given_to_claude_runs_on_the_model_of_the_settings(app, monkeypatch, tmp_path):
