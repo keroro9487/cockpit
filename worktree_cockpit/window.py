@@ -172,7 +172,10 @@ class Cockpit(QMainWindow):
                 cli_todo.update(task["id"], state="ask")
         self.todos.load()
         column.addWidget(self.lower)
-        column.setSizes([650, 350])
+        column.setSizes([450, 550])
+        if self.settings.value("column_split"):  # where the handle between the two was last dragged to
+            column.restoreState(self.settings.value("column_split"))
+        column.splitterMoved.connect(lambda: self.settings.setValue("column_split", column.saveState()))
 
         self.header = Header("Pick a session, or start a new one")
         self.stack = QStackedWidget()
