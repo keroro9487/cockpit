@@ -23,6 +23,7 @@ STATE_ROLE = Qt.UserRole + 2  # the state of a task that was given to Claude, ""
 SECTION_ROLE = Qt.UserRole + 3  # the title of a separator row
 ACTION_ROLE = Qt.UserRole + 4  # what the buttons on a card say, from left to right
 NOTE_ROLE = Qt.UserRole + 5  # what a separator says behind its title
+DONE_ROLE = Qt.UserRole + 6  # whether the task is done
 DONE, UNDO, GIVE, BACK = "Mark done", "Undo", "Move to To do", "Back to Backlog"
 REVIEW, ANSWER, STOP = "Review", "Answer", "Stop"
 PAD, GAP, STAR = 10, 8, 28  # inside a card, between its buttons, and the size of the star's click target
@@ -196,7 +197,7 @@ class TodoDelegate(QStyledItemDelegate):
             label = next((k for k, rect in card.buttons.items() if rect.contains(pos)), None)
             if label:
                 if released:
-                    act = {UNDO: self.panel.reopen, GIVE: self.panel.give, BACK: self.panel.back,
+                    act = {GIVE: self.panel.give, BACK: self.panel.back,
                            REVIEW: self.panel.open_task, ANSWER: self.panel.open_task, STOP: self.panel.stop.emit}[label]
                     number = index.data(Qt.UserRole)  # later: all change the list that is handling this click
                     QTimer.singleShot(0, self.panel, lambda: act(number))
@@ -368,7 +369,7 @@ class TodoPanel(QWidget):
             item = self.list.item(row) or QListWidgetItem(self.list)
             if isinstance(todo, str):
                 item.setFlags(Qt.NoItemFlags)
-                for role in (Qt.UserRole, STAR_ROLE, STATE_ROLE, ACTION_ROLE, Qt.BackgroundRole, Qt.ForegroundRole):
+                for role in (Qt.UserRole, STAR_ROLE, STATE_ROLE, ACTION_ROLE, DONE_ROLE, Qt.BackgroundRole, Qt.ForegroundRole):
                     item.setData(role, None)
                 item.setData(NOTE_ROLE, note if todo == cli_todo.TODO else "")
                 item.setToolTip(note if todo == cli_todo.TODO else "")
@@ -390,8 +391,10 @@ class TodoPanel(QWidget):
             give = (self.repo and not todo["done"] and (state == "failed" or not state and not todo.get("session")))
             action = {"review": [REVIEW], "ask": [ANSWER, STOP], "working": [STOP], "queued": [BACK]}.get(
                 state, [GIVE] if give else [])
-            # No Mark done button: on a task a session is on it would not merge the work. Space and the menu still do it
-            item.setData(ACTION_ROLE, [UNDO] if todo["done"] else action)
+            # No Mark done button: on a task a session is on it would not merge the work. Space and the menu still do it,
+            # and they undo it too: that is too rare for a button
+            item.setData(ACTION_ROLE, action)
+            item.setData(DONE_ROLE, todo["done"])
             item.setToolTip(todo.get("report", ""))
             item.setData(Qt.BackgroundRole, QColor(theme.current.star_bg) if lit else None)
             item.setData(Qt.ForegroundRole, QColor(theme.current.muted) if todo["done"]
@@ -459,7 +462,7 @@ class TodoPanel(QWidget):
 
     def toggle_done(self, item):
         if item and item.data(Qt.UserRole) is not None:
-            (self.reopen if UNDO in item.data(ACTION_ROLE) else self.finish)(item.data(Qt.UserRole))
+            (self.reopen if item.data(DONE_ROLE) else self.finish)(item.data(Qt.UserRole))
 
     def toggle_star(self, item):
         if item and item.data(Qt.UserRole) is not None:
@@ -515,7 +518,7 @@ class TodoPanel(QWidget):
         number = item and item.data(Qt.UserRole)  # load() may reuse the row while the menu is open
         menu = QMenu(self)
         if number is not None:
-            state = item.data(STATE_ROLE)
+            state, done = item.data(STATE_ROLE), item.data(DONE_ROLE)
             task = next((t for t in cli_todo.tasks(self.repo) if t["id"] == number), {})
             if state in ("working", "ask", "review"):
                 menu.addAction("Show report or session").triggered.connect(lambda: self.open_task(number))
@@ -525,7 +528,7 @@ class TodoPanel(QWidget):
             if not waits or state == "failed":
                 menu.addAction("Stop tracking").triggered.connect(  # the session and the report stay
                     lambda: (cli_todo.update(number, state=""), self.load()))
-            if self.repo and waits and UNDO not in item.data(ACTION_ROLE):
+            if self.repo and waits and not done:
                 if not state and task.get("session"):
                     menu.addAction("Reconnect to its session").triggered.connect(lambda: self.reconnect(number))
                 if state in ("queued", "now"):
@@ -534,8 +537,9 @@ class TodoPanel(QWidget):
                     menu.addAction(GIVE).triggered.connect(lambda: self.give(number))
                 if state != "now":
                     menu.addAction("Start now").triggered.connect(lambda: self.give(number, now=True))
-            if UNDO not in item.data(ACTION_ROLE):  # a card has no button for this
-                menu.addAction(DONE).triggered.connect(lambda: self.finish(number))
+            # a card has no button for these
+            menu.addAction(UNDO if done else DONE).triggered.connect(
+                lambda: (self.reopen if done else self.finish)(number))
             star = not item.data(STAR_ROLE)
             menu.addAction("Star" if star else "Unstar").triggered.connect(
                 lambda: (cli_todo.update(number, star=star), self.load()))

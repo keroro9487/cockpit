@@ -518,7 +518,7 @@ def test_todo_list_is_shared_by_app_and_claude(app, capsys, monkeypatch, tmp_pat
     panel.delete(panel.list.item(3))
     cli_todo.main(["done", "2"])
     panel.load()
-    assert panel.list.count() == 2 and panel.list.item(1).data(todo_panel.ACTION_ROLE) == ["Undo"]
+    assert panel.list.count() == 2 and panel.list.item(1).data(todo_panel.DONE_ROLE)
     with pytest.raises(SystemExit):
         cli_todo.main(["rm", "1"])
 
@@ -565,7 +565,7 @@ def test_todo_drag_and_star_click(app):
         assert cli_todo.load()[1].get("star") is starred
 
 
-def test_todo_cards_have_buttons_to_give_and_review(app):
+def test_todo_cards_have_buttons_to_give_and_review(app, monkeypatch):
     for text in ("new", "reviewed", "busy", "untracked", "finished"):
         cli_todo.add(text, "one")
     first, reviewed, busy, untracked, finished = [t["id"] for t in cli_todo.tasks("one")]
@@ -587,7 +587,7 @@ def test_todo_cards_have_buttons_to_give_and_review(app):
 
     assert {n: row(n).data(todo_panel.ACTION_ROLE) for n in (first, reviewed, busy, untracked, finished)} == {
         first: ["Move to To do"], reviewed: ["Review"], busy: ["Stop"], untracked: [],
-        finished: ["Undo"]}
+        finished: []}
 
     def click(number, label):
         option = QStyleOptionViewItem()
@@ -613,7 +613,15 @@ def test_todo_cards_have_buttons_to_give_and_review(app):
     panel.list.setCurrentItem(row(untracked))
     QTest.keyClick(panel.list, main_window.Qt.Key_Space)
     assert is_done()
-    click(untracked, "Undo")
+
+    class Menu(QMenu):
+        def exec(self, pos):
+            actions = {a.text(): a for a in self.actions()}
+            assert "Mark done" not in actions and "Move to To do" not in actions
+            actions["Undo"].trigger()
+
+    monkeypatch.setattr(todo_panel, "QMenu", Menu)
+    panel.menu(panel.list.visualItemRect(row(untracked)).center())
     assert not is_done()
     assert panel.list.state() != todo_panel.QAbstractItemView.EditingState
 
