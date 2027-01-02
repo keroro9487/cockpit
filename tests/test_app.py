@@ -210,7 +210,7 @@ def test_sessions_of_tasks_have_their_own_section(app, monkeypatch):
     window.refresh()
     window.sessions["/tmp/b"] = {"id": "3", "name": "B"}
     window.refresh()
-    assert texts() == ["Ask", "A", "B", "TODO", "T"]
+    assert texts() == ["Ask", "A", "B", "DELEGATED", "T"]
     shown = []
     monkeypatch.setattr(window, "select", shown.append)
     window.current = "/tmp/b"
@@ -1544,6 +1544,10 @@ def test_accepting_a_task_merges_and_cleans_up(app, monkeypatch, tmp_path, case)
         assert b"rebase" not in status  # left for the session to start
         with open(os.path.join(repo, "b")) as f:
             assert f.read() == "ours"
+        subprocess.run(["git", "-C", path, "rebase", "-q", "-X", "theirs", "main"], check=True)  # what the session does
+        window.follow_task(path, "busy", "idle")
+        app.processEvents()
+        assert cli_todo.tasks("one")[0]["done"] and not os.path.exists(path) and not warned
     else:
         assert warned and warned[0].endswith("\nb") and task["state"] == "review" and not asked
 
