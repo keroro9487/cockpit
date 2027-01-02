@@ -1509,9 +1509,16 @@ class Cockpit(QMainWindow):
             refuse(f"{branch} is merged, but what was not committed in {main} conflicts with it. Resolve these there; "
                    f"git also keeps your changes in a stash:\n{clashed}")
         session = self.sessions[path]
+        on_screen = self.current == path
         self.stop_trees(path)
         self.remove(path)
         self.refresh()
+        if on_screen:  # on to the main checkout, which has the work now
+            if there := self.session_at(main):
+                self.select(there)
+            else:
+                repo = os.path.normpath(main)  # as the form lists it: git writes it with /
+                self.go_to(repo, repo, into, 0, 0, None)  # its git pane and to-do list, starting no Claude
 
         def delete():
             try:

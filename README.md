@@ -30,7 +30,8 @@ new terminal.
   to review, rebases its branch
   onto the main checkout and fast-forwards that, keeping
   what is not committed there (conflicts go back to the session, and it is accepted once they are
-  resolved), marks the task done and deletes the session and worktree. Nothing is pushed. These sessions are listed last,
+  resolved), marks the task done and deletes the session and worktree. If that session was on screen, the main checkout's
+  session takes its place; with no such session, its git pane and to-do list do. Nothing is pushed. These sessions are listed last,
   under **DELEGATED**.
 - **Unfinished work** (hourglass): uncommitted and unpushed work of every repository used in the app (not stashes).
 - **Finished sessions** (branch merged, deleted or folder gone) are marked **can remove**; nothing is removed by

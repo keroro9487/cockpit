@@ -1559,6 +1559,39 @@ def test_the_state_of_a_task_follows_its_session(app, monkeypatch, tmp_path):
     assert after("busy", "idle") == "review"
 
 
+@pytest.mark.parametrize("shown", ["task", "task, main has a session", "another"])
+def test_accepting_the_task_on_screen_goes_to_the_main_checkout(app, monkeypatch, tmp_path, shown):
+    monkeypatch.setattr(cli_new, "STATE", str(tmp_path / "state"))
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    monkeypatch.setattr(main_window.Cockpit, "look", lambda self, watcher, title, run, then: then(run()))
+    repo, path = os.path.realpath(tmp_path / "repo"), os.path.realpath(tmp_path / "work")
+
+    def run(folder, *args):
+        subprocess.run(["git", "-C", folder, "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True)
+
+    subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+    run(repo, "commit", "-qm", "first", "--allow-empty")
+    run(repo, "worktree", "add", "-qb", "task", path)
+
+    window = main_window.Cockpit()
+    window.sessions[path] = {"id": "x", "name": "repo:task"}
+    if shown == "task, main has a session":
+        window.sessions[repo] = {"id": "y", "name": "repo:main"}
+    cli_todo.add("do it", "one")
+    number = cli_todo.tasks("one")[0]["id"]
+    cli_todo.update(number, state="review", session=path)
+    window.current = "elsewhere" if shown == "another" else path
+    selected, viewed = [], []
+    monkeypatch.setattr(window, "select", lambda path, prompt="": selected.append(path))
+    monkeypatch.setattr(window.git, "set_repo", viewed.append)
+    window.accept_task(number, confirm=False)
+
+    assert cli_todo.tasks("one")[0]["done"] and not os.path.exists(path)
+    assert selected == ([repo] if shown == "task, main has a session" else [])
+    if shown == "task":
+        assert os.path.samefile(viewed[-1], repo) and window.header.text().startswith("repo:main")
+
+
 @pytest.mark.parametrize("case", ["clean", "conflict", "uncommitted", "edited", "clash"])
 def test_accepting_a_task_merges_and_cleans_up(app, monkeypatch, tmp_path, case):
     monkeypatch.setattr(cli_new, "STATE", str(tmp_path / "state"))
