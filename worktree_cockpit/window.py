@@ -544,9 +544,9 @@ class Cockpit(QMainWindow):
         for r in problems:
             if r["repo"] == repo:
                 what = f"{r['what']} {r['state']}" if r["data"][0] == "result" else r["what"]
-                rows.append((r["data"], what, " · ".join(filter(None, (r["where"], r["when"]))), r["tip"], True))
+                rows.append((r["data"], what, r["where"], r["tip"], True, r["when"]))
         elsewhere = len(problems) - len(rows)
-        rows += [(r["data"], r["what"], f"{r['where']} · {r['when']}", r["tip"], False)
+        rows += [(r["data"], r["what"], r["where"], r["tip"], False, r["when"])
                  for r in results if r["repo"] == repo and r["data"][0] == "notice" and r["state"] == "new"]
         foot = []
         here = [r["state"] for r in results if r["repo"] == repo and not r["bad"]]

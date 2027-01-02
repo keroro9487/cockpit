@@ -159,14 +159,15 @@ class WatchPanel(QWidget):
         lay.addWidget(self.foot)
 
     def show_problems(self, rows, foot):
-        """rows: (data, what is wrong or new, where, tooltip, whether it is wrong) each."""
+        """rows: (data, what is wrong or new, where, tooltip, whether it is wrong, time or "") each."""
         if (rows, foot) == self.shown:  # not anew at each poll: the selection and scroll would be lost
             return
         self.shown = rows, foot
         self.foot.setText(foot)
         self.list.clear()
-        for data, what, where, tip, bad in rows:
-            item = QListWidgetItem(f"{'✖' if bad else '●'} {what}\n     {where}", self.list)
+        for data, what, where, tip, bad, when in rows:
+            first = " ".join(filter(None, (when, '✖' if bad else '●', what)))  # the time leads
+            item = QListWidgetItem(f"{first}\n     {where}", self.list)
             item.setData(Qt.UserRole, data)
             item.setToolTip(tip)
             highlight(item.font(), item.setFont)

@@ -1,5 +1,6 @@
 import glob
 import os
+import re
 import subprocess
 import sys
 import time
@@ -1488,6 +1489,7 @@ def test_watch_tab_shows_only_the_problems_of_the_repository_on_screen(runnable)
     rows, foot = window.watch_panel.shown
     assert [row[1] for row in rows] == ["Could not check: Failed CI checks", "check needs you"]
     assert "1 ok" in foot and "1 in other repositories" in foot
+    assert re.match(r"\d\d:\d\d ✖ check needs you\n", window.watch_panel.list.item(1).text())  # the time leads
     assert window.lower.tabText(1) == "Watch (2)" and window.lower.tabToolTip(1) == "repo"
     assert window.lower.tabText(0) == "To do" and window.lower.tabToolTip(0) == "repo"
     cards = {window.list.item(i).data(Qt.UserRole): window.list.item(i).text() for i in range(window.list.count())}
