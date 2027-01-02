@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
                                QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton, QSlider, QSpinBox,
                                QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from worktree_cockpit.sessions import ASK_DIR, COMMIT_MODELS
+from worktree_cockpit.sessions import ASK_DIR, MODELS, TASK_MODEL
 from worktree_cockpit.widgets import theme
 
 MIN_FONT_SIZE, MAX_FONT_SIZE = 8, 40  # pixels
@@ -182,15 +182,25 @@ class PathEdit(QWidget):
         return os.path.abspath(os.path.expanduser(text))
 
 
+def model_box(unset, chosen):
+    """A choice of model, or of none under the name unset."""
+    box = QComboBox()
+    box.addItem(unset, "")
+    for model in MODELS:
+        box.addItem(model.capitalize(), model)
+    box.setCurrentIndex(max(0, box.findData(chosen)))
+    return box
+
+
 class SettingsDialog(QDialog):
-    """The theme, the code font and the font sizes, the model of AI Commit, the folders, the diff tool and
-    whether Claude has its task list.
+    """The theme, the code font and the font sizes, the models of AI Commit and of tasks given to
+    Claude, the folders, the diff tool and whether Claude has its task list.
     changed(family, size, diff_size, git_size) is called on every font change, themed(name) on every theme picked and
     pictured(path, opacity) on every change of the terminal's background image, to preview them.
     """
 
     def __init__(self, parent, family, size, diff_size, git_size, changed, commit_model, paths, theme_name, themed,
-                 task_list=False, picture=("", 20), pictured=None):
+                 task_list=False, picture=("", 20), pictured=None, task_model=TASK_MODEL):
         super().__init__(parent)
         self.setWindowTitle("Settings")
         self.theme = QComboBox()
@@ -210,12 +220,10 @@ class SettingsDialog(QDialog):
         self.image.line.setClearButtonEnabled(True)
         self.opacity = QSlider(Qt.Horizontal, minimum=5, maximum=100, value=picture[1])
         self.opacity.setToolTip("How strongly the image shows behind the text")
-        self.commit_model = QComboBox()
-        self.commit_model.addItem("Same as the chat", "")
-        for model in COMMIT_MODELS:
-            self.commit_model.addItem(model.capitalize(), model)
-        self.commit_model.setCurrentIndex(max(0, self.commit_model.findData(commit_model)))
+        self.commit_model = model_box("Same as the chat", commit_model)
         self.commit_model.setToolTip("Commits in the background, on a copy of the conversation")
+        self.task_model = model_box("Claude's default", task_model)
+        self.task_model.setToolTip("For sessions started with Give to Claude on the to-do list")
         self.task_list = QCheckBox("Show progress on the cards (after Restart)", checked=task_list)
         self.task_list.setToolTip("Gives Claude its task tools, which use some more tokens.\n"
                                   "Claude decides when to keep a list, mostly for work of several steps.")
@@ -238,7 +246,7 @@ class SettingsDialog(QDialog):
                     ("Folders", (("Create worktrees in", self.paths["worktree_dir"]),
                                  ("Run Ask session in", self.paths["ask_dir"]))),
                     ("Git", (("Diff tool", self.paths["diff_tool"]), ("AI Commit model", self.commit_model))),
-                    ("Claude", (("Task list", self.task_list),)))
+                    ("Claude", (("Give to Claude model", self.task_model), ("Task list", self.task_list))))
         lay = QVBoxLayout(self)
         forms = []
         for title, rows in sections:

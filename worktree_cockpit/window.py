@@ -24,7 +24,7 @@ from worktree_cockpit.git.ops import (delete_merged, delete_worktree, git, linke
                                       merge_branch,
                                       unfinished, unneeded)
 from worktree_cockpit.git.pane import DiffView, GitPanel
-from worktree_cockpit.sessions import (ASK_DIR, COMMIT_PROMPT, COMMIT_TOOLS, age_label, head_branch,
+from worktree_cockpit.sessions import (ASK_DIR, COMMIT_PROMPT, COMMIT_TOOLS, TASK_MODEL, age_label, head_branch,
                       branch_of, checkout_for, checkout_of, claude_argv, current_name, has_transcript, last_prompt,
                       only_shell_running, session_color, task_progress,
                       run_argv, shell_argv, status_label, worktree_command)
@@ -268,12 +268,13 @@ class Cockpit(QMainWindow):
         picture = Terminal.picture_choice
         dialog = SettingsDialog(self, *before, self.set_font, self.settings.value("commit_model", ""), paths, chosen,
                                 self.set_theme, self.settings.value("task_list", False, type=bool),
-                                picture, self.set_picture)
+                                picture, self.set_picture, self.settings.value("task_model", TASK_MODEL))
         if dialog.exec() == QDialog.Accepted:
             self.set_font(*dialog.choice())
             for key, value in zip(("font_family", "font_size", "diff_font_size", "git_font_size"), dialog.choice()):
                 self.settings.setValue(key, value)
             self.settings.setValue("commit_model", dialog.commit_model.currentData())
+            self.settings.setValue("task_model", dialog.task_model.currentData())
             self.settings.setValue("task_list", dialog.task_list.isChecked())
             for key, edit in dialog.paths.items():
                 self.settings.setValue(key, edit.value())
@@ -1033,8 +1034,9 @@ class Cockpit(QMainWindow):
         folder = self.ask_folder() if path == ASK and not terminal else path
         if not terminal and folder and os.path.isdir(folder):
             conversation, name = (session["id"], session["name"]) if session else (self.ask_id, "ask")
-            argv = claude_argv(conversation, name, prompt, self.settings.value("worktree_dir", ""),
-                               session.get("task") if session else None)
+            task = session.get("task") if session else None
+            model = "" if task is None else self.settings.value("task_model", TASK_MODEL)
+            argv = claude_argv(conversation, name, prompt, self.settings.value("worktree_dir", ""), task, model)
             terminal = self.terminals[path] = Terminal(folder, argv)
             if self.settings.value("task_list", False, type=bool):  # else it may have no task tools
                 terminal.pty.env["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = "1"

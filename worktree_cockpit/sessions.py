@@ -21,7 +21,8 @@ ASK_DIR = os.path.normpath(os.path.join(
 COMMIT_PROMPT = ("Commit the current work: stage only the files that belong to it (no unrelated, generated, "
                  "temporary or secret files), write a commit message that follows this repository's conventions, and "
                  "commit. Do not push. Then list what you committed and what you left out.")
-COMMIT_MODELS = ["haiku", "sonnet", "opus"]  # besides the chat itself
+MODELS = ["haiku", "sonnet", "opus"]  # offered in the settings
+TASK_MODEL = "sonnet"  # of a task given to Claude, unless the settings say otherwise
 COMMIT_TOOLS = ",".join(f"Bash(git {c}:*)" for c in ("status", "diff", "log", "add", "commit"))  # nobody to ask
 # typed into the terminal, so one line each
 BARE_REPLIES = {"y", "yes", "ok", "okay", "go", "continue", "好", "好的", "可以", "繼續", "是", "對"}
@@ -229,9 +230,11 @@ the task.
 """
 
 
-def claude_argv(session_id, name, prompt="", worktree_dir="", task=None):
-    """Resume the conversation if it has a transcript, else start one under that id."""
-    how = "--resume" if has_transcript(session_id) else "--session-id"
+def claude_argv(session_id, name, prompt="", worktree_dir="", task=None, model=""):
+    """Resume the conversation if it has a transcript, else start one under that id, on model if one is given. A
+    resumed one keeps its own model, which the user may have changed."""
+    resumed = has_transcript(session_id)
+    how = "--resume" if resumed else "--session-id"
     with open(os.path.join(HERE, "instructions.md"), encoding="utf-8") as f:
         instructions = f.read().replace("{script}", script_command("cli/new.py"))
     instructions = instructions.replace("{todo}", script_command("cli/todo.py"))
@@ -241,7 +244,7 @@ def claude_argv(session_id, name, prompt="", worktree_dir="", task=None):
     if task is not None:
         instructions += TASK_RULES.format(id=task, todo=script_command("cli/todo.py"))
     return ["claude", how, session_id, "--name", name, "--append-system-prompt", instructions,
-            *(["--", prompt] if prompt else [])]
+            *(["--model", model] if model and not resumed else []), *(["--", prompt] if prompt else [])]
 
 
 def session_color(cwd):

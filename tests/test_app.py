@@ -1515,3 +1515,49 @@ def test_accepting_a_task_merges_and_cleans_up(app, monkeypatch, tmp_path, confl
     else:
         assert not warned and task["done"] and os.path.isfile(os.path.join(repo, "b"))
         assert not os.path.exists(path) and path not in window.sessions and not branches
+
+
+def test_a_task_given_to_claude_runs_on_the_model_of_the_settings(app, monkeypatch, tmp_path):
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    window = main_window.Cockpit()
+    started = []
+
+    def terminal(folder, argv):
+        started.append(argv)
+        raise InterruptedError  # the command is all that matters here
+
+    monkeypatch.setattr(main_window, "Terminal", terminal)
+    path = str(tmp_path)
+
+    def model(**session):
+        window.sessions[path] = {"id": "x", "name": "n", **session}
+        with pytest.raises(InterruptedError):
+            window.show_session(path, "fix it")
+        argv = started.pop()
+        assert argv[-2:] == ["--", "fix it"]
+        return argv[argv.index("--model") + 1] if "--model" in argv else ""
+
+    assert model(task=3) == "sonnet" and model() == ""  # a session of the user's own is left alone
+
+    for chosen in ("opus", ""):
+        window.settings.setValue("task_model", chosen)
+        assert model(task=3) == chosen
+    window.settings.setValue("task_model", "opus")
+    monkeypatch.setattr(sessions, "has_transcript", lambda session_id: True)
+    assert model(task=3) == ""  # resumed: it keeps its model, which may have been changed in the chat
+
+
+def test_the_model_for_tasks_is_chosen_in_the_settings(app, monkeypatch):
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    window = main_window.Cockpit()
+    shown = []
+
+    def fill(dialog):
+        shown.append(dialog.task_model.currentData())
+        dialog.task_model.setCurrentIndex(0)
+        return main_window.QDialog.Accepted
+
+    monkeypatch.setattr(main_window.SettingsDialog, "exec", fill)
+    window.edit_settings()
+    window.edit_settings()
+    assert shown == ["sonnet", ""]  # the default, then "Claude's default" as picked
