@@ -51,7 +51,7 @@ new QWebChannel(qt.webChannelTransport, ch => {
   term.onResize(s => pty.resize(s.rows, s.cols));
   // Ctrl+Shift+C / Ctrl+Shift+V, as in other Linux terminals; Alt+arrows / J go to the app, for tabs and sessions
   term.attachCustomKeyEventHandler(e => {
-    if (e.altKey && !e.shiftKey && !e.ctrlKey && /^(Arrow(Left|Right|Up|Down)|KeyJ)$/.test(e.code)) {
+    if (e.altKey && !e.shiftKey && !e.ctrlKey && /^(Arrow(Left|Right|Up|Down)|Key[JK])$/.test(e.code)) {
       e.preventDefault();
       if (e.type === "keydown") pty.alt(e.code);
       return false;

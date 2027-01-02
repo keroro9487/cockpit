@@ -22,6 +22,9 @@ new terminal.
 
 - **New session** (**+**): pick a repository and a branch. Claude runs in `<worktree folder>/<project>/<branch>`,
   or in the repository folder if the branch is empty.
+- **Board**: **Open board** above the to-do list, or **Board** in the toolbar, shows the whole list in place of the
+  session, with a column each for Backlog, To do, In Progress and Done. Drag a card to another column to move it.
+  **Back to session**, or a click on a session, leaves it. The list at the lower left has only To do and In Progress.
 - **To-do list**: type a rough note and press **AI** (Ctrl+Enter), Claude shortens it into a task. New tasks go to
   the **Backlog**, where nothing happens to them. Move one to **To do** (button or drag) and the app starts a session
   for it in its own worktree, without pushing, on Sonnet unless the settings name another model. It does so once none
@@ -30,7 +33,7 @@ new terminal.
   them. The title of To do says what it waits for. **Start now** in the right-click menu waits only for a free place, and so does dragging a task from the Backlog
   or To do onto **In Progress**.
   **Auto** turns the pickup off for a repository. The card shows a task's state: queued, working, needs
-  you or ready to review. A task that a session is on is under **In Progress** (each list keeps the 3 finished last; older done tasks are deleted). Press **Review** or **Answer** on its card for the session and its report. **Stop**, on a card that is working or needs you, ends that Claude and puts the task back in the backlog; the session and worktree stay, and **Reconnect to its session** in the right-click menu takes it up again. **Abandon…** in the right-click menu of a task that has a session deletes the task, its session and that session's worktree and local branch, **with any uncommitted or unpushed work in them**; it says how much that is before you confirm. **Accept**, in that report or in the right-click
+  you or ready to review. A task that a session is on is under **In Progress** (each list keeps the 3 finished last; older done tasks are deleted). Press **Review** or **Answer** on its card for the session and its report. **Stop**, on a card that is working or needs you, ends that Claude and puts the task back in the backlog; the session and worktree stay, and **Reconnect to its session** in the right-click menu takes it up again. **Abandon**, on a card in In Progress or in the right-click menu of any task that has a session, deletes the task, its session and that session's worktree and local branch, **with any uncommitted or unpushed work in them**; it says how much that is before you confirm. **Accept**, in that report or in the right-click
   menu of a task that is ready to review, rebases its branch
   onto the main checkout and fast-forwards that, keeping
   what is not committed there (conflicts go back to the session, and it is accepted once they are
@@ -53,7 +56,7 @@ new terminal.
 - **Task progress** on the session cards: turn on **Task list** in the settings (costs some tokens).
 - Closing the app stops Claude; picking a session again resumes it. **Restart** picks up a new version.
 - Keys: Alt+Up/Down sessions, Alt+Left/Right tabs, Alt+J next session that needs you, Alt+A previous session,
-  Ctrl+Shift+C/V copy and paste, Ctrl + wheel font size.
+  Alt+K board, Ctrl+Shift+C/V copy and paste, Ctrl + wheel font size.
 - Errors are logged to `~/.local/state/worktree_cockpit/cockpit.log`.
 
 ## Settings

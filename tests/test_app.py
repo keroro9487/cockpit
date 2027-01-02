@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QMimeData, QPoint, QPointF, QSettings, Qt
-from PySide6.QtGui import QAction, QDropEvent, QWheelEvent
+from PySide6.QtGui import QAction, QDragMoveEvent, QDropEvent, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu, QStyleOptionViewItem
 
@@ -577,8 +577,9 @@ def test_todo_cards_have_buttons_to_give_and_review(app, monkeypatch):
     panel.set_repo("one")
     panel.resize(300, 500)
     panel.show()
-    accepted, shown = [], []
+    accepted, shown, abandoned = [], [], []
     panel.accept.connect(accepted.append)
+    panel.abandon.connect(abandoned.append)
     panel.go.connect(shown.append)
 
     def row(number):
@@ -586,7 +587,7 @@ def test_todo_cards_have_buttons_to_give_and_review(app, monkeypatch):
                     if panel.list.item(i).data(main_window.Qt.UserRole) == number)
 
     assert {n: row(n).data(todo_panel.ACTION_ROLE) for n in (first, reviewed, busy, untracked, finished)} == {
-        first: ["Move to To do"], reviewed: ["Review"], busy: ["Stop"], untracked: [],
+        first: ["Move to To do"], reviewed: ["Review", "Abandon"], busy: ["Stop", "Abandon"], untracked: [],
         finished: []}
 
     def click(number, label):
@@ -598,6 +599,9 @@ def test_todo_cards_have_buttons_to_give_and_review(app, monkeypatch):
         QTest.mouseClick(panel.list.viewport(), main_window.Qt.LeftButton, pos=button.center())
         app.processEvents()
 
+    click(reviewed, "Abandon")
+    click(busy, "Abandon")
+    assert abandoned == [reviewed, busy] and shown == []
     click(reviewed, "Review")
     assert shown == ["there"] and accepted == []
     next(b for b in panel.report.buttons() if b.text() == "Accept").click()  # it is in the report instead
@@ -710,6 +714,119 @@ def test_todo_dragging_to_in_progress_starts_a_task(app):
     assert len(started) == 2
     drag(3)  # a drag must not drop the session it still has
     assert task(3)["session"] == "untracked" and not task(3).get("state") and len(started) == 2
+
+
+def drop_on(target, source, row):
+    """Drop the current task of source on that row of target, as a drag with the mouse ends."""
+    rect = target.visualItemRect(target.item(row)) if row < target.count() else None
+    pos = QPointF(rect.center()) if rect else QPointF(20, target.viewport().height() - 5)
+
+    class Drop(QDropEvent):
+        def source(self):
+            return source
+
+    mime = QMimeData()  # the event does not keep it alive
+    target.dropEvent(Drop(pos, Qt.MoveAction, mime, Qt.LeftButton, Qt.NoModifier))
+
+
+def test_board_has_a_column_for_each_section_to_drag_between(app):
+    for text in ("a", "b", "c", "d"):
+        cli_todo.add(text, "one")
+    cli_todo.update(3, state="review", session="there")
+    cli_todo.update(4, done=True)
+    board = todo_panel.TodoPanel([(section,) for section in todo_panel.SECTIONS])
+    board.set_repo("one")
+    board.resize(1200, 600)
+    board.show()
+    app.processEvents()
+    started = []
+    board.start_now.connect(lambda: started.append(True))
+    backlog, todo, progress, done = board.lists
+
+    def texts():
+        return [[widget.item(i).text() for i in range(1, widget.count())] for widget in board.lists]  # below the title
+
+    assert texts() == [["a", "b"], [], ["c"], ["d"]]
+
+    mime = QMimeData()  # the event does not keep it alive
+
+    def takes(source):
+        class Move(QDragMoveEvent):
+            def source(self):
+                return source
+
+        event = Move(QPoint(20, 300), Qt.MoveAction, mime, Qt.LeftButton, Qt.NoModifier)
+        todo.dragMoveEvent(event)
+        return event.isAccepted()
+
+    other = todo_panel.TodoPanel()
+    assert takes(backlog) and not takes(other.list)  # the other list may be another repository's
+    backlog.setCurrentItem(backlog.item(2))
+    drop_on(todo, backlog, 9)  # the empty space of an empty column
+    assert texts() == [["a"], ["b"], ["c"], ["d"]]
+    todo.setCurrentItem(todo.item(1))
+    drop_on(backlog, todo, 0)  # on the title: to the top
+    assert texts() == [["b", "a"], [], ["c"], ["d"]]
+    progress.setCurrentItem(progress.item(1))
+    for column in (backlog, todo, done):  # its state keeps it where it is
+        drop_on(column, progress, 9)
+    assert texts() == [["b", "a"], [], ["c"], ["d"]]
+    backlog.setCurrentItem(backlog.item(2))
+    drop_on(progress, backlog, 9)
+    app.processEvents()
+    assert started and next(t for t in cli_todo.load() if t["id"] == 1)["now"]
+
+
+def test_board_takes_the_place_of_the_session_until_one_is_picked(app, monkeypatch, tmp_path):
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    monkeypatch.setattr(main_window.Cockpit, "repo_key", lambda self, path: "one")
+    cli_todo.add("later", "one")
+    cli_todo.add("now", "one")
+    cli_todo.update(2, state="ask", session="gone")
+    window = main_window.Cockpit()
+    window.sessions["gone"] = {"id": "x", "name": "one:x"}  # its folder is not there, so no Claude is started
+    window.refresh()
+    window.show()
+    window.select("gone")
+    low = window.todos.list
+    assert [low.item(i).text() for i in range(low.count())] == ["", "", "now"]  # To do and In Progress only
+    assert window.todos.switch_button.text() == "Open board · 1 in backlog"
+    assert not window.on_board()
+
+    window.todos.switch_button.click()
+    assert window.on_board() and window.board.isVisible() and window.board_action.isChecked()
+    window.board.switch_button.click()
+    assert not window.on_board() and not window.board_action.isChecked()
+    window.board_action.trigger()
+    assert window.on_board()
+
+    window.board.finish(1)  # a change on the one shows on the other at once
+    assert window.todos.switch_button.text() == "Open board"
+    window.todos.entry.setText("new")
+    window.todos.add()
+    assert window.board.lists[0].item(1).text() == "new"
+
+    window.board.open_task(2)  # Answer: to its session
+    assert not window.on_board() and window.current == "gone"
+    window.show_board(True)
+    window.remove("gone")  # as Abandon does: the board stays, with its list
+    assert window.on_board() and window.board.repo == "one" and window.current is None
+    window.close()
+
+
+def test_a_task_started_in_the_background_leaves_the_board_open(app, monkeypatch, tmp_path):
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    monkeypatch.setattr(main_window.Cockpit, "repo_key", lambda self, path: "two")
+    shown = []
+    monkeypatch.setattr(main_window.Cockpit, "show_session", lambda self, path, prompt="": shown.append(path))
+    cli_todo.add("fix", "two")
+    window = main_window.Cockpit()
+    window.board.set_repo("one")
+    window.show_board(True)
+    window.start_claude("two", "fix", str(tmp_path), "fix", 1, background=True)
+    assert shown and window.on_board() and window.board.repo == "one"
+    window.start_claude("two", "fix", str(tmp_path), "fix", 1)  # asked for by the user
+    assert not window.on_board()
 
 
 def test_font_setting_is_kept_on_ok_and_restored_on_cancel(app, monkeypatch, tmp_path):
@@ -1791,7 +1908,7 @@ def test_auto_pickup_can_be_turned_off_and_start_now_goes_first(pickup):
     assert main_window.Cockpit().auto_off == ["one"]  # kept
     window.idle_since += 1200  # and not idle either
     window.todos.give(pickup.number, now=True)
-    item = window.todos.list.item(2)  # below the two separators
+    item = window.todos.list.item(1)  # below the separator
     assert item.data(todo_panel.STATE_ROLE) == "now"
     assert pickup.after(0) == ["first"]
     window.todos.auto.click()

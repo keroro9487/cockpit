@@ -125,6 +125,11 @@ def commit_icon():
     return line_icon([(4, 32), (18, 32)], circle, [(46, 32), (60, 32)])
 
 
+def board_icon():
+    """Three columns of cards."""
+    return line_icon(*[[(x, 10), (x + 12, 10), (x + 12, y), (x, y), (x, 10)] for x, y in ((6, 54), (26, 34), (46, 44))])
+
+
 def plus_icon():
     return line_icon([(32, 10), (32, 54)], [(10, 32), (54, 32)])
 

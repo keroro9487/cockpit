@@ -8,8 +8,8 @@ import tempfile
 from types import SimpleNamespace
 
 from PySide6.QtCore import QEvent, QPointF, QProcess, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter, QShortcut, QTextLayout, QTextOption
-from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QMenu,
+from PySide6.QtGui import QColor, QDragLeaveEvent, QFont, QKeySequence, QPainter, QShortcut, QTextLayout, QTextOption
+from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
                                QMessageBox, QPushButton, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
                                QVBoxLayout, QWidget)
 
@@ -25,7 +25,7 @@ ACTION_ROLE = Qt.UserRole + 4  # what the buttons on a card say, from left to ri
 NOTE_ROLE = Qt.UserRole + 5  # what a separator says behind its title
 DONE_ROLE = Qt.UserRole + 6  # whether the task is done
 DONE, UNDO, GIVE, BACK = "Mark done", "Undo", "Move to To do", "Back to Backlog"
-REVIEW, ANSWER, STOP = "Review", "Answer", "Stop"
+REVIEW, ANSWER, STOP, ABANDON = "Review", "Answer", "Stop", "Abandon"
 PAD, GAP, STAR = 10, 8, 28  # inside a card, between its buttons, and the size of the star's click target
 STATES = {  # what its card says under the text, and in which color of the theme
     "queued": ("Queued", "muted"), "now": ("Starts next", "accent"), "starting": ("Starting…", "muted"),
@@ -139,7 +139,7 @@ class TodoDelegate(QStyledItemDelegate):
             return
         card = self.placed(option, index)
         selected = option.state & QStyle.State_Selected
-        pointer = self.panel.list.pointer  # where the mouse is over the list, or None
+        pointer = option.widget.pointer  # where the mouse is over the list, or None
         fill = index.data(Qt.BackgroundRole) or QColor(
             theme.current.raised if selected or option.state & QStyle.State_MouseOver else theme.current.surface)
         painter.setPen(QColor(theme.current.accent) if selected else Qt.NoPen)
@@ -192,13 +192,14 @@ class TodoDelegate(QStyledItemDelegate):
             released = event.type() == QEvent.MouseButtonRelease
             if card.star.contains(pos):
                 if released:
-                    self.panel.toggle_star(self.panel.list.itemFromIndex(index))
+                    self.panel.toggle_star(option.widget.itemFromIndex(index))
                 return True  # a double click on the star must not start editing
             label = next((k for k, rect in card.buttons.items() if rect.contains(pos)), None)
             if label:
                 if released:
                     act = {GIVE: self.panel.give, BACK: self.panel.back,
-                           REVIEW: self.panel.open_task, ANSWER: self.panel.open_task, STOP: self.panel.stop.emit}[label]
+                           REVIEW: self.panel.open_task, ANSWER: self.panel.open_task, STOP: self.panel.stop.emit,
+                           ABANDON: self.panel.abandon.emit}[label]
                     number = index.data(Qt.UserRole)  # later: all change the list that is handling this click
                     QTimer.singleShot(0, self.panel, lambda: act(number))
                 return True
@@ -209,11 +210,12 @@ class TodoDelegate(QStyledItemDelegate):
 
 
 class TodoList(QListWidget):
-    """A list whose tasks can be dragged to another place."""
+    """A list whose tasks can be dragged to another place, in it or in another list of its panel."""
 
     def __init__(self):
         super().__init__()
-        self.setDragDropMode(QAbstractItemView.InternalMove)
+        self.setDragDropMode(QAbstractItemView.DragDrop)
+        self.setDefaultDropAction(Qt.MoveAction)
         self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.setMouseTracking(True)
         self.pointer = None
@@ -233,13 +235,31 @@ class TodoList(QListWidget):
         self.viewport().update()
         super().leaveEvent(event)
 
+    def dragEnterEvent(self, event):
+        super().dragEnterEvent(event)
+        self.judge(event)
+
+    def dragMoveEvent(self, event):
+        super().dragMoveEvent(event)  # scrolls at the edges
+        self.judge(event)
+
+    def judge(self, event):
+        """Take the tasks of this panel only: another one may show another repository."""
+        if event.source() in self.parent().lists:
+            event.setDropAction(Qt.MoveAction)
+            event.accept()
+        else:
+            event.ignore()
+
     def dropEvent(self, event):
         pos = event.position().toPoint()
         target = self.itemAt(pos)
         row = self.count() if target is None else self.row(target) + (pos.y() > self.visualItemRect(target).center().y())
         if target is not None and target.data(SECTION_ROLE) == cli_todo.IN_PROGRESS and target.data(Qt.UserRole) is None:
             row = self.row(target) + 1  # its upper half means the section too, not the end of the one above
-        self.drop_at(self.currentItem(), row)
+        source = event.source() if isinstance(event.source(), TodoList) else self
+        self.drop_at(source.currentItem(), row)
+        super().dragLeaveEvent(QDragLeaveEvent())  # ends the drag here: Qt does that only for the list it came from
         event.setDropAction(Qt.IgnoreAction)  # the file has the new order; Qt must not move or remove rows
         event.accept()
 
@@ -249,19 +269,23 @@ class TodoList(QListWidget):
                      if self.item(i).data(Qt.UserRole) is None), None)
 
     def drop_at(self, item, row):
-        """Move item's task to row. It can leave its section only between the backlog and To do, and from those to In
+        """Move the task of item, which may be in another list of the panel, to row of this one. It can leave its section only between the backlog and To do, and from those to In
         Progress, which starts it: elsewhere the task's state decides that."""
         if not item or item.data(Qt.UserRole) is None:
             return
-        own, target = self.section_at(self.row(item)), self.section_at(max(row - 1, 0))
+        source = item.listWidget()
+        own, target = source.section_at(source.row(item)), self.section_at(max(row - 1, 0))
         if target == cli_todo.IN_PROGRESS and own in (cli_todo.BACKLOG, cli_todo.TODO):
             self.parent().start(item.data(Qt.UserRole))
             return
         if target != own and {own, target} == {cli_todo.BACKLOG, cli_todo.TODO}:
-            ids = [self.item(i).data(Qt.UserRole) for i in range(row, self.count()) if self.section_at(i) == target]
+            ids = [self.item(i).data(Qt.UserRole) for i in range(row, self.count())
+                   if self.section_at(i) == target and self.item(i).data(Qt.UserRole) is not None]
             if cli_todo.place(item.data(Qt.UserRole), target):
                 cli_todo.move(item.data(Qt.UserRole), ids[0] if ids else None)
             self.parent().load()
+            return
+        if source is not self:
             return
         section, own = [], self.row(item)
         for step in (range(own - 1, -1, -1), range(own + 1, self.count())):  # to the separator above, and below
@@ -284,7 +308,9 @@ class TodoList(QListWidget):
 class TodoPanel(QWidget):
     """The to-do list of one repository: the backlog, where new ones go, those to do, which the app starts sessions
     for, those a session is on, and the done ones. Space or the right-click menu to finish, double-click to change, drag to reorder, click
-    the star (or S), Del to delete."""
+    the star (or S), Del to delete.
+
+    Each of columns is a list with those sections. With more than one the panel is the board, which has a page to itself."""
 
     counted = Signal(int, str)  # how many tasks are still open, and the name of whose they are
     go = Signal(str)  # show the session in this folder
@@ -293,9 +319,14 @@ class TodoPanel(QWidget):
     stop = Signal(int)  # have Claude leave this task
     abandon = Signal(int)  # give up on this task, and remove the session that has it
     start_now = Signal()  # a task was asked to start without waiting
+    switch = Signal()  # show the board, or from the board the session again
+    updated = Signal()  # the tasks are not those of the last load()
 
-    def __init__(self):
+    def __init__(self, columns=(tuple(SECTIONS),)):
         super().__init__()
+        self.columns = columns
+        self.board = len(columns) > 1
+        self.seen = None  # the tasks of all repositories at the last load()
         self.repo = ""  # whose list is shown, as cli_todo.repo_of() names it
         self.auto_of = lambda repo: True  # whether its tasks are started by themselves
         self.note_of = lambda repo, todos: ""  # why its tasks in To do wait, given the tasks of all repositories
@@ -317,42 +348,58 @@ class TodoPanel(QWidget):
         self.writer.finished.connect(self.written)
         self.writer.errorOccurred.connect(
             lambda _: self.written(1) if self.writer.state() == QProcess.NotRunning else None)
-        self.list = TodoList()
-        self.list.setItemDelegate(TodoDelegate(self))
-        self.list.itemChanged.connect(self.on_changed)
-        self.list.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.list.customContextMenuRequested.connect(self.menu)
-        QShortcut(QKeySequence.Delete, self.list, context=Qt.WidgetShortcut,
-                  activated=lambda: self.delete(self.list.currentItem()))
-        QShortcut(QKeySequence("S"), self.list, context=Qt.WidgetShortcut,
-                  activated=lambda: self.toggle_star(self.list.currentItem()))
-        QShortcut(QKeySequence(Qt.Key_Space), self.list, context=Qt.WidgetShortcut,
-                  activated=lambda: self.toggle_done(self.list.currentItem()))
+        self.title = QLabel()  # whose tasks the board shows
+        self.switch_button = QPushButton("Back to session", clicked=lambda: self.switch.emit())
+        self.switch_button.setFocusPolicy(Qt.NoFocus)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         top = QHBoxLayout()
-        top.addWidget(self.entry)
+        if self.board:
+            top.addWidget(self.title)
+        top.addWidget(self.entry, 1)
         top.addWidget(self.ai)
         top.addWidget(self.auto)
         lay.addLayout(top)
-        lay.addWidget(self.list)
+        if self.board:
+            top.addWidget(self.switch_button)
+        else:
+            lay.addWidget(self.switch_button)
+        row = QHBoxLayout()
+        lay.addLayout(row, 1)
+        self.lists = [self.new_list() for _ in columns]
+        for widget in self.lists:
+            row.addWidget(widget, 1)
+        self.list = self.lists[0]
         self.load()
+
+    def new_list(self):
+        new = TodoList()
+        new.setItemDelegate(TodoDelegate(self))
+        new.itemChanged.connect(self.on_changed)
+        new.setContextMenuPolicy(Qt.CustomContextMenu)
+        new.customContextMenuRequested.connect(lambda pos: self.menu(pos, new))
+        for key, act in ((QKeySequence.Delete, self.delete), (QKeySequence("S"), self.toggle_star),
+                         (QKeySequence(Qt.Key_Space), self.toggle_done)):
+            QShortcut(key, new, context=Qt.WidgetShortcut, activated=lambda act=act: act(new.currentItem()))
+        return new
 
     def restyle(self):
         """Take on the current theme."""
-        self.list.itemDelegate().draw_icons()
+        for widget in self.lists:
+            widget.itemDelegate().draw_icons()
         self.load()
 
     def set_repo(self, repo):
         """Show the list of another repository."""
         if repo != self.repo:
             self.repo = repo
-            self.list.setCurrentRow(-1)  # rows are reused: the keys must not act on another task
+            for widget in self.lists:
+                widget.setCurrentRow(-1)  # rows are reused: the keys must not act on another task
         self.load()
 
     def load(self):
         """Show the file's tasks. Rows are reused, so this is safe inside the list's own signals."""
-        if self.list.state() == QAbstractItemView.EditingState:  # would throw away what is being typed
+        if any(widget.state() == QAbstractItemView.EditingState for widget in self.lists):  # not what is typed
             return
         every = cli_todo.load()
         todos = [t for t in every if t.get("repo", "") == self.repo]
@@ -360,21 +407,36 @@ class TodoPanel(QWidget):
         self.auto.setChecked(bool(self.repo) and self.auto_of(self.repo))
         self.auto.setText("Auto on" if self.auto.isChecked() else "Auto off")
         note = self.note_of(self.repo, every) if self.repo else ""
-        current = self.list.currentItem() and self.list.currentItem().data(Qt.UserRole)
         self.counted.emit(sum(not t["done"] for t in todos), os.path.basename(self.repo) or "no repository")
         found = {title: [t for t in todos if cli_todo.section(t) == title] for title in SECTIONS}
         # with a task in Backlog or To do, both are there to drag it to, and In Progress, which starts it
         targets = ((cli_todo.BACKLOG, cli_todo.TODO, cli_todo.IN_PROGRESS)
                    if self.repo and (found[cli_todo.TODO] or found[cli_todo.BACKLOG]) else ())
+        if self.board:
+            targets = tuple(SECTIONS)  # its columns keep their titles
+        self.title.setText(f"<b>{html.escape(os.path.basename(self.repo) or 'No repository')}</b>")
+        if not self.board:
+            waiting = len(found[cli_todo.BACKLOG])
+            self.switch_button.setText(f"Open board · {waiting} in backlog" if waiting else "Open board")
+        for widget, sections in zip(self.lists, self.columns):
+            self.fill(widget, sections, found, targets, note)
+        if every != self.seen:  # last: the other panel loads on it, and has this one load again
+            self.seen = every
+            self.updated.emit()
+
+    def fill(self, widget, sections, found, targets, note):
+        """Show those sections in a list; found has the tasks of each, and targets are shown even when empty."""
+        current = widget.currentItem() and widget.currentItem().data(Qt.UserRole)
         rows = []  # a string is the separator above a section
-        for title, its in found.items():
+        for title in sections:
+            its = found[title]
             if its or title in targets:
                 rows += [title, *its]
-        self.list.blockSignals(True)
-        while self.list.count() > len(rows):
-            self.list.takeItem(self.list.count() - 1)
+        widget.blockSignals(True)
+        while widget.count() > len(rows):
+            widget.takeItem(widget.count() - 1)
         for row, todo in enumerate(rows):
-            item = self.list.item(row) or QListWidgetItem(self.list)
+            item = widget.item(row) or QListWidgetItem(widget)
             if isinstance(todo, str):
                 item.setFlags(Qt.NoItemFlags)
                 for role in (Qt.UserRole, STAR_ROLE, STATE_ROLE, ACTION_ROLE, DONE_ROLE, Qt.BackgroundRole, Qt.ForegroundRole):
@@ -397,7 +459,8 @@ class TodoPanel(QWidget):
             item.setData(STATE_ROLE, "now" if state == "queued" and todo.get("now") else state)
             # Not for a task that Stop tracking left with a session: one click would drop it and its report
             give = (self.repo and not todo["done"] and (state == "failed" or not state and not todo.get("session")))
-            action = {"review": [REVIEW], "ask": [ANSWER, STOP], "working": [STOP], "queued": [BACK]}.get(
+            action = {"review": [REVIEW, ABANDON], "ask": [ANSWER, STOP, ABANDON], "working": [STOP, ABANDON],
+                      "queued": [BACK]}.get(
                 state, [GIVE] if give else [])
             # No Mark done button: on a task a session is on it would not merge the work. Space and the menu still do it,
             # and they undo it too: that is too rare for a button
@@ -408,8 +471,8 @@ class TodoPanel(QWidget):
             item.setData(Qt.ForegroundRole, QColor(theme.current.muted) if todo["done"]
                          else QColor(theme.current.star_text) if lit else None)
             if todo["id"] == current:
-                self.list.setCurrentItem(item)
-        self.list.blockSignals(False)
+                widget.setCurrentItem(item)
+        widget.blockSignals(False)
 
     def add(self):
         if self.entry.isReadOnly():  # Claude is writing it
@@ -450,9 +513,10 @@ class TodoPanel(QWidget):
     def show_new(self):
         self.load()
         new = max((t["id"] for t in cli_todo.tasks(self.repo)), default=None)
-        for row in range(self.list.count()):
-            if new is not None and self.list.item(row).data(Qt.UserRole) == new:
-                self.list.scrollToItem(self.list.item(row))
+        for widget in self.lists:
+            for row in range(widget.count()):
+                if new is not None and widget.item(row).data(Qt.UserRole) == new:
+                    widget.scrollToItem(widget.item(row))
 
     def on_changed(self, item):
         text = " ".join(item.text().split())
@@ -528,8 +592,9 @@ class TodoPanel(QWidget):
         cli_todo.update(number, state=state, stopped="")
         self.load()
 
-    def menu(self, pos):
-        item = self.list.itemAt(pos)
+    def menu(self, pos, widget=None):
+        widget = widget or self.list
+        item = widget.itemAt(pos)
         number = item and item.data(Qt.UserRole)  # load() may reuse the row while the menu is open
         menu = QMenu(self)
         if number is not None:
@@ -564,4 +629,4 @@ class TodoPanel(QWidget):
         menu.addAction("Delete all done").triggered.connect(
             lambda: (cli_todo.remove(*[t["id"] for t in cli_todo.tasks(self.repo) if t["done"]]),
                      self.load()))
-        menu.exec(self.list.viewport().mapToGlobal(pos))
+        menu.exec(widget.viewport().mapToGlobal(pos))
