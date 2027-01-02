@@ -26,8 +26,8 @@ new terminal.
   Claude** on a task: a session does it in its own worktree, without pushing, on Sonnet unless the settings name
   another model. Two such tasks run at a time, starred ones first. The card shows its state: queued, working, needs
   you or ready to review. A task that a session is on moves to the **In Progress** section, between the tasks still to
-  do and the done ones (each list keeps the 3 finished last; older done tasks are deleted). Press **Review** or **Answer** on its card for the session and its report. **Accept**, on the card of a task that is ready
-  to review, rebases its branch
+  do and the done ones (each list keeps the 3 finished last; older done tasks are deleted). Press **Review** or **Answer** on its card for the session and its report. **Accept**, in that report or in the right-click
+  menu of a task that is ready to review, rebases its branch
   onto the main checkout and fast-forwards that, keeping
   what is not committed there (conflicts go back to the session, and it is accepted once they are
   resolved), marks the task done and deletes the session and worktree. If that session was on screen, the main checkout's

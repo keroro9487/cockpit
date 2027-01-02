@@ -20,7 +20,7 @@ STAR_ROLE = Qt.UserRole + 1  # Qt.UserRole holds the task id
 STATE_ROLE = Qt.UserRole + 2  # the state of a task that was given to Claude, "" for any other
 SECTION_ROLE = Qt.UserRole + 3  # the title of a separator row
 ACTION_ROLE = Qt.UserRole + 4  # what the buttons on a card say, from left to right
-DONE, UNDO, GIVE, ACCEPT, REVIEW, ANSWER = "Mark done", "Undo", "Give to Claude", "Accept", "Review", "Answer"
+DONE, UNDO, GIVE, REVIEW, ANSWER = "Mark done", "Undo", "Give to Claude", "Review", "Answer"
 PAD, GAP, STAR = 10, 8, 28  # inside a card, between its buttons, and the size of the star's click target
 IN_PROGRESS = ("starting", "working", "ask", "review")  # a session has it; a queued one still waits with the others
 STATES = {  # what its card says under the text, and in which color of the theme
@@ -138,7 +138,7 @@ class TodoDelegate(QStyledItemDelegate):
             painter.drawText(card.label, Qt.AlignLeft | Qt.AlignVCenter,
                              option.fontMetrics.elidedText(label, Qt.ElideRight, card.label.width()))
         for label, button in card.buttons.items():
-            color = QColor(theme.current.green if label == ACCEPT else theme.current.accent)
+            color = QColor(theme.current.accent)
             hovered = pointer is not None and button.contains(pointer)
             painter.setPen(color)
             painter.setBrush(color if hovered else QColor(theme.current.raised))
@@ -176,8 +176,7 @@ class TodoDelegate(QStyledItemDelegate):
             if label:
                 if released:
                     act = {DONE: self.panel.finish, UNDO: self.panel.reopen, GIVE: self.panel.give,
-                           REVIEW: self.panel.open_task, ANSWER: self.panel.open_task,
-                           ACCEPT: self.panel.accept.emit}[label]
+                           REVIEW: self.panel.open_task, ANSWER: self.panel.open_task}[label]
                     number = index.data(Qt.UserRole)  # later: all change the list that is handling this click
                     QTimer.singleShot(0, self.panel, lambda: act(number))
                 return True
@@ -339,7 +338,7 @@ class TodoPanel(QWidget):
             item.setData(STATE_ROLE, state)
             # Not for a task that Stop tracking left with a session: one click would drop it and its report
             give = (self.repo and not todo["done"] and (state == "failed" or not state and not todo.get("session")))
-            action = {"review": [REVIEW, ACCEPT], "ask": [ANSWER]}.get(state, [GIVE] if give else [])
+            action = {"review": [REVIEW], "ask": [ANSWER]}.get(state, [GIVE] if give else [])
             # No Mark done while a session is on the task: it would not merge the work. Space and the menu still do it
             finish = [UNDO] if todo["done"] else [] if state in IN_PROGRESS else [DONE]
             item.setData(ACTION_ROLE, [*finish, *action])

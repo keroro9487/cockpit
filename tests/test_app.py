@@ -562,11 +562,11 @@ def test_todo_drag_and_star_click(app):
         assert cli_todo.load()[1].get("star") is starred
 
 
-def test_todo_cards_have_buttons_to_give_and_accept(app):
+def test_todo_cards_have_buttons_to_give_and_review(app):
     for text in ("new", "reviewed", "busy", "untracked", "finished"):
         cli_todo.add(text, "one")
     first, reviewed, busy, untracked, finished = [t["id"] for t in cli_todo.tasks("one")]
-    cli_todo.update(reviewed, state="review")
+    cli_todo.update(reviewed, state="review", session="there", report="all done")
     cli_todo.update(busy, state="working")
     cli_todo.update(untracked, session="somewhere")
     cli_todo.update(finished, done=True)
@@ -574,15 +574,16 @@ def test_todo_cards_have_buttons_to_give_and_accept(app):
     panel.set_repo("one")
     panel.resize(300, 500)
     panel.show()
-    accepted = []
+    accepted, shown = [], []
     panel.accept.connect(accepted.append)
+    panel.go.connect(shown.append)
 
     def row(number):
         return next(panel.list.item(i) for i in range(panel.list.count())
                     if panel.list.item(i).data(main_window.Qt.UserRole) == number)
 
     assert {n: row(n).data(todo_panel.ACTION_ROLE) for n in (first, reviewed, busy, untracked, finished)} == {
-        first: ["Mark done", "Give to Claude"], reviewed: ["Review", "Accept"], busy: [], untracked: ["Mark done"],
+        first: ["Mark done", "Give to Claude"], reviewed: ["Review"], busy: [], untracked: ["Mark done"],
         finished: ["Undo"]}
 
     def click(number, label):
@@ -594,7 +595,9 @@ def test_todo_cards_have_buttons_to_give_and_accept(app):
         QTest.mouseClick(panel.list.viewport(), main_window.Qt.LeftButton, pos=button.center())
         app.processEvents()
 
-    click(reviewed, "Accept")
+    click(reviewed, "Review")
+    assert shown == ["there"] and accepted == []
+    next(b for b in panel.report.buttons() if b.text() == "Accept").click()  # it is in the report instead
     assert accepted == [reviewed]
     click(first, "Give to Claude")
     assert cli_todo.tasks("one")[0]["state"] == "queued" and row(first).data(todo_panel.ACTION_ROLE) == ["Mark done"]
@@ -618,11 +621,10 @@ def test_todo_card_buttons_never_cover_the_text(app):
         panel.list.initViewItemOption(option)
         option.widget, option.rect = panel.list, panel.list.visualItemRect(item)
         card = delegate.placed(option, panel.list.indexFromItem(item))
-        review, accept = card.buttons["Review"], card.buttons["Accept"]
-        assert not review.intersects(accept)
-        for rect in (review, accept, card.label):
+        review = card.buttons["Review"]
+        for rect in (review, card.label):
             assert option.rect.contains(rect) and not rect.intersects(card.text_rect)
-        assert not card.label.intersects(review) and not card.label.intersects(accept)
+        assert not card.label.intersects(review)
         assert option.rect.height() == delegate.sizeHint(option, panel.list.indexFromItem(item)).height()
 
 
