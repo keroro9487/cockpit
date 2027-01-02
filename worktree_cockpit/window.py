@@ -1531,7 +1531,8 @@ class Cockpit(QMainWindow):
         """Have the session of a task rebase its branch, which does not go through by itself, and accept it when that
         is done."""
         prompt = (f"Rebase this branch onto {into} with `git rebase {into}`, resolve the conflicts, run the tests, "
-                  f"then report task {number} again.")
+                  f"then report task {number} again. If what {into} changed goes against what this task is to do, "
+                  "do not choose between them: ask the user and stop.")
         running = path in self.terminals and not self.terminals[path].pty.exited
         self.select(path, prompt)  # which starts Claude with it, if it does not run
         if running:
