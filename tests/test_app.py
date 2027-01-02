@@ -582,7 +582,7 @@ def test_todo_cards_have_buttons_to_give_and_accept(app):
                     if panel.list.item(i).data(main_window.Qt.UserRole) == number)
 
     assert {n: row(n).data(todo_panel.ACTION_ROLE) for n in (first, reviewed, busy, untracked, finished)} == {
-        first: ["Done", "Give to Claude"], reviewed: ["Done", "Accept"], busy: ["Done"], untracked: ["Done"],
+        first: ["Mark done", "Give to Claude"], reviewed: ["Accept"], busy: [], untracked: ["Mark done"],
         finished: ["Undo"]}
 
     def click(number, label):
@@ -597,10 +597,10 @@ def test_todo_cards_have_buttons_to_give_and_accept(app):
     click(reviewed, "Accept")
     assert accepted == [reviewed]
     click(first, "Give to Claude")
-    assert cli_todo.tasks("one")[0]["state"] == "queued" and row(first).data(todo_panel.ACTION_ROLE) == ["Done"]
-    for label, done in (("Done", True), ("Undo", False)):
-        click(busy, label)
-        assert next(t for t in cli_todo.tasks("one") if t["id"] == busy)["done"] is done
+    assert cli_todo.tasks("one")[0]["state"] == "queued" and row(first).data(todo_panel.ACTION_ROLE) == ["Mark done"]
+    for label, done in (("Mark done", True), ("Undo", False)):
+        click(untracked, label)
+        assert next(t for t in cli_todo.tasks("one") if t["id"] == untracked)["done"] is done
     assert panel.list.state() != todo_panel.QAbstractItemView.EditingState
 
 

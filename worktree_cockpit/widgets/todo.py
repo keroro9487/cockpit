@@ -18,7 +18,7 @@ STAR_ROLE = Qt.UserRole + 1  # Qt.UserRole holds the task id
 STATE_ROLE = Qt.UserRole + 2  # the state of a task that was given to Claude, "" for any other
 SECTION_ROLE = Qt.UserRole + 3  # the title of a separator row
 ACTION_ROLE = Qt.UserRole + 4  # what the buttons on a card say, from left to right
-DONE, UNDO, GIVE, ACCEPT = "Done", "Undo", "Give to Claude", "Accept"
+DONE, UNDO, GIVE, ACCEPT = "Mark done", "Undo", "Give to Claude", "Accept"
 IN_PROGRESS = ("starting", "working", "ask", "review")  # a session has it; a queued one still waits with the others
 STATES = {  # what its card says under the text, and in which color of the theme
     "queued": ("Queued for Claude", "muted"), "starting": ("Starting…", "muted"),
@@ -107,7 +107,7 @@ class TodoDelegate(QStyledItemDelegate):
         painter.setRenderHint(QPainter.Antialiasing)
         if index.data(STATE_ROLE):
             label, color = STATES[index.data(STATE_ROLE)]
-            line.setRight(min(button.left() for button in buttons.values()) - 6)
+            line.setRight(min((button.left() - 6 for button in buttons.values()), default=line.right()))
             painter.setPen(QColor(getattr(theme.current, color)))
             painter.drawText(line, Qt.AlignLeft | Qt.AlignVCenter,
                              option.fontMetrics.elidedText(label, Qt.ElideRight, line.width()))
@@ -188,7 +188,7 @@ class TodoList(QListWidget):
 
 
 class TodoPanel(QWidget):
-    """The to-do list of one repository, those to do first, then those a session is on, then the done ones: Done (or Space) to finish, double-click to change, drag to reorder, click the star (or S), Del to delete."""
+    """The to-do list of one repository, those to do first, then those a session is on, then the done ones: Mark done (or Space) to finish, double-click to change, drag to reorder, click the star (or S), Del to delete."""
 
     counted = Signal(int, str)  # how many tasks are still open, and the name of whose they are
     go = Signal(str)  # show the session in this folder
@@ -285,7 +285,9 @@ class TodoPanel(QWidget):
             # Not for a task that Stop tracking left with a session: one click would drop it and its report
             give = (self.repo and not todo["done"] and (state == "failed" or not state and not todo.get("session")))
             action = [ACCEPT] if state == "review" else [GIVE] if give else []
-            item.setData(ACTION_ROLE, [UNDO if todo["done"] else DONE, *action])
+            # No Mark done while a session is on the task: it would not merge the work. Space and the menu still do it
+            finish = [UNDO] if todo["done"] else [] if state in IN_PROGRESS else [DONE]
+            item.setData(ACTION_ROLE, [*finish, *action])
             item.setToolTip(todo.get("report", ""))
             item.setData(Qt.BackgroundRole, QColor(theme.current.star_bg) if lit else None)
             item.setData(Qt.ForegroundRole, QColor(theme.current.muted) if todo["done"]
@@ -414,6 +416,8 @@ class TodoPanel(QWidget):
                 if not state and task.get("session"):
                     menu.addAction("Reconnect to its session").triggered.connect(lambda: self.reconnect(number))
                 menu.addAction("Give to Claude").triggered.connect(lambda: self.give(number))
+            if state in IN_PROGRESS:  # its card has no button for this
+                menu.addAction(DONE).triggered.connect(lambda: self.finish(number))
             star = not item.data(STAR_ROLE)
             menu.addAction("Star" if star else "Unstar").triggered.connect(
                 lambda: (cli_todo.update(number, star=star), self.load()))
