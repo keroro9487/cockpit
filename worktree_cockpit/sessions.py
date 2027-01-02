@@ -220,6 +220,9 @@ TASK_RULES = """
 This session was given task {id} of the to-do list to do by itself: the user is not watching. The first message is
 the task.
 
+- Before you change anything, read what the task is about. If its goal, or what counts as done, is unclear in a way
+  that would change what you build, ask all of that at once with the command below and stop. A clear task is not a
+  reason to ask.
 - Decide by yourself whatever can be undone, and note what you assumed.
 - Do not push, do not delete anything that you did not make, and change nothing outside this worktree. Commit your
   work on this branch.
