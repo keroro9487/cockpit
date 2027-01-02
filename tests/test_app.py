@@ -583,7 +583,7 @@ def test_todo_cards_have_buttons_to_give_and_review(app):
                     if panel.list.item(i).data(main_window.Qt.UserRole) == number)
 
     assert {n: row(n).data(todo_panel.ACTION_ROLE) for n in (first, reviewed, busy, untracked, finished)} == {
-        first: ["Give to Claude"], reviewed: ["Review"], busy: [], untracked: [],
+        first: ["Give to Claude"], reviewed: ["Review"], busy: ["Stop"], untracked: [],
         finished: ["Undo"]}
 
     def click(number, label):
@@ -1641,6 +1641,33 @@ def test_the_state_of_a_task_follows_its_session(app, monkeypatch, tmp_path):
     assert after("busy", "idle") == "review"
     assert after("idle", "busy") == "working"  # asked for more
     assert after("busy", "idle") == "review"
+
+
+@pytest.mark.parametrize("state", ["working", "ask"])
+def test_stopping_a_task_ends_its_claude_and_keeps_its_session(app, monkeypatch, tmp_path, state):
+    monkeypatch.setattr(cli_new, "STATE", str(tmp_path))
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    window = main_window.Cockpit()
+    cli_todo.add("fix", "one")
+    number = cli_todo.tasks("one")[0]["id"]
+    cli_todo.update(number, state=state, session="here", report="A or B?" if state == "ask" else "")
+    window.todos.set_repo("one")
+    ended = []
+    terminal = SimpleNamespace(pty=SimpleNamespace(stop=lambda tree=False: ended.append(tree), exited=False, pid=0))
+    window.terminals["here"] = terminal
+    monkeypatch.setattr(window, "drop_terminal", lambda path: window.terminals.pop(path))
+    task = lambda: cli_todo.tasks("one")[0]
+
+    monkeypatch.setattr(main_window.QMessageBox, "question", lambda *a: main_window.QMessageBox.No)
+    window.todos.stop.emit(number)
+    assert task()["state"] == state and not ended
+
+    monkeypatch.setattr(main_window.QMessageBox, "question", lambda *a: main_window.QMessageBox.Yes)
+    window.todos.stop.emit(number)
+    assert ended == [True] and "here" not in window.terminals
+    assert task()["state"] == "" and task()["session"] == "here"
+    window.todos.reconnect(number)
+    assert task()["state"] == "ask"  # not ready to review, though it may have asked something
 
 
 @pytest.mark.parametrize("shown", ["task", "task, main has a session", "another"])

@@ -167,6 +167,7 @@ class Cockpit(QMainWindow):
         self.todos.counted.connect(self.on_todos_counted)
         self.todos.go.connect(self.go_to_task)
         self.todos.accept.connect(self.accept_task)
+        self.todos.stop.connect(self.stop_task)
         for task in cli_todo.load():
             if task.get("state") == "starting":  # the app was closed meanwhile
                 cli_todo.update(task["id"], state="queued")
@@ -1475,6 +1476,33 @@ class Cockpit(QMainWindow):
             self.select(path)
         else:
             self.statusBar().showMessage("That session is no longer in the list", 5000)
+
+    def stop_task(self, number):
+        """Ask, then end the Claude that is on a task, and put the task back with those to do. Its session, worktree
+        and conversation stay."""
+        def stoppable():
+            return next((t for t in cli_todo.load()
+                         if t["id"] == number and t.get("state") in ("working", "ask")), None)
+
+        task = stoppable()
+        if not task or QMessageBox.question(
+                self, "Stop task", f"Stop Claude on this task?\n\n{task['text']}\n\nIts session and worktree stay, and "
+                "the task goes back to To do. To take it up again, right-click it and choose Reconnect to its session."
+                ) != QMessageBox.Yes:
+            return
+        task = stoppable()  # it may have reported while the question was open
+        if not task:
+            return
+        # before its Claude ends, which would else be taken for one that stopped without saying why
+        cli_todo.update(number, state="", accepted="", stopped=True)
+        self.todos.load()
+        path = task.get("session")
+        if terminal := self.terminals.get(path):
+            terminal.pty.stop(tree=True)  # and the commands it was running
+            self.drop_terminal(path)
+            if path == self.current:
+                self.show_session(path)  # the conversation again, at its prompt
+        self.refresh()
 
     def accept_task(self, number, confirm=True):
         """Rebase the branch of a task's session onto the main checkout and move that up to it, tick the task, and

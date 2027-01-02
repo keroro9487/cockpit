@@ -22,7 +22,7 @@ STAR_ROLE = Qt.UserRole + 1  # Qt.UserRole holds the task id
 STATE_ROLE = Qt.UserRole + 2  # the state of a task that was given to Claude, "" for any other
 SECTION_ROLE = Qt.UserRole + 3  # the title of a separator row
 ACTION_ROLE = Qt.UserRole + 4  # what the buttons on a card say, from left to right
-DONE, UNDO, GIVE, REVIEW, ANSWER = "Mark done", "Undo", "Give to Claude", "Review", "Answer"
+DONE, UNDO, GIVE, REVIEW, ANSWER, STOP = "Mark done", "Undo", "Give to Claude", "Review", "Answer", "Stop"
 PAD, GAP, STAR = 10, 8, 28  # inside a card, between its buttons, and the size of the star's click target
 IN_PROGRESS = ("starting", "working", "ask", "review")  # a session has it; a queued one still waits with the others
 STATES = {  # what its card says under the text, and in which color of the theme
@@ -190,7 +190,7 @@ class TodoDelegate(QStyledItemDelegate):
             if label:
                 if released:
                     act = {UNDO: self.panel.reopen, GIVE: self.panel.give,
-                           REVIEW: self.panel.open_task, ANSWER: self.panel.open_task}[label]
+                           REVIEW: self.panel.open_task, ANSWER: self.panel.open_task, STOP: self.panel.stop.emit}[label]
                     number = index.data(Qt.UserRole)  # later: all change the list that is handling this click
                     QTimer.singleShot(0, self.panel, lambda: act(number))
                 return True
@@ -261,6 +261,7 @@ class TodoPanel(QWidget):
     counted = Signal(int, str)  # how many tasks are still open, and the name of whose they are
     go = Signal(str)  # show the session in this folder
     accept = Signal(int)  # take in the work of this task, which is ready to review
+    stop = Signal(int)  # have Claude leave this task
 
     def __init__(self):
         super().__init__()
@@ -352,7 +353,7 @@ class TodoPanel(QWidget):
             item.setData(STATE_ROLE, state)
             # Not for a task that Stop tracking left with a session: one click would drop it and its report
             give = (self.repo and not todo["done"] and (state == "failed" or not state and not todo.get("session")))
-            action = {"review": [REVIEW], "ask": [ANSWER]}.get(state, [GIVE] if give else [])
+            action = {"review": [REVIEW], "ask": [ANSWER, STOP], "working": [STOP]}.get(state, [GIVE] if give else [])
             # No Mark done button: on a task a session is on it would not merge the work. Space and the menu still do it
             item.setData(ACTION_ROLE, [UNDO] if todo["done"] else action)
             item.setToolTip(todo.get("report", ""))
@@ -458,13 +459,15 @@ class TodoPanel(QWidget):
 
     def give(self, number):
         """Queue a task for Claude; the app starts a session for it as soon as it has a place."""
-        cli_todo.update(number, state="queued", session="", report="", was="")
+        cli_todo.update(number, state="queued", session="", report="", was="", stopped="")
         self.load()
 
     def reconnect(self, number):
-        """Follow the session of a task again, after Stop tracking."""
+        """Follow the session of a task again, after Stop or Stop tracking."""
         task = next((t for t in cli_todo.tasks(self.repo) if t["id"] == number), {})
-        cli_todo.update(number, state="review" if task.get("report") else "ask")
+        # a stopped one is not ready to review, whatever it had said before
+        state = "review" if task.get("report") and not task.get("stopped") else "ask"
+        cli_todo.update(number, state=state, stopped="")
         self.load()
 
     def menu(self, pos):
