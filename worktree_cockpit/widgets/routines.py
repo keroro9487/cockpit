@@ -1,19 +1,26 @@
 """The Watch tab of the left column, and the windows that set up what is watched."""
 import os
+import re
 import shutil
 import time
 
-from PySide6.QtCore import Qt, QTime, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QRect, QSize, Qt, QTime, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPalette, QRegion
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QMenu, QPlainTextEdit, QPushButton, QSpinBox,
-                               QTabWidget, QTimeEdit, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+                               QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTabWidget, QTimeEdit, QToolButton,
+                               QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from worktree_cockpit import routines
 from worktree_cockpit.widgets import theme
 
 UNITS = (("minutes", 1), ("hours", 60))
 DEFAULT_MINUTES = {"command": 5, "claude": 240}  # every run of a Claude costs tokens
+TAG_ROLE = Qt.UserRole + 1  # whether a [tag] that the text starts with is colored
+WHEN_ROLE = Qt.UserRole + 2  # the time of a row of the Watch tab
+BAD_ROLE = Qt.UserRole + 3  # whether that row is a problem
+TAG = re.compile(r"\[([^\]\n]+)\]")  # "[Release] v1.0"
+URL = re.compile(r"https?://\S+")
 
 
 def every(minutes):
@@ -134,6 +141,94 @@ def state_text(routine, running, now):
     return f"{'ok · ' if 'ok' in states else ''}next in {ahead}", theme.current.text
 
 
+class TagDelegate(QStyledItemDelegate):
+    """Draws the [tag] that a text starts with in the accent color, and the rest as usual."""
+
+    def paint(self, painter, option, index):
+        tag = index.data(TAG_ROLE) and TAG.match(index.data(Qt.DisplayRole))
+        if not tag:
+            return super().paint(painter, option, index)
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        style = opt.widget.style()
+        area = style.subElementRect(QStyle.SE_ItemViewItemText, opt, opt.widget)
+        margin = style.pixelMetric(QStyle.PM_FocusFrameHMargin, opt, opt.widget) + 1
+        box = QRect(area.left() + margin, area.top(), opt.fontMetrics.horizontalAdvance(tag[0]), area.height())
+        # the same text twice, each time only a part of it: so the tag is exactly where the style puts it
+        for region, color in ((QRegion(opt.rect) - QRegion(box), None), (QRegion(box) & QRegion(opt.rect),
+                                                                        QColor(theme.current.accent))):
+            painter.save()
+            painter.setClipRegion(region, Qt.IntersectClip)
+            if color:
+                opt.palette.setColor(QPalette.Text, color)
+                opt.palette.setColor(QPalette.HighlightedText, color)
+            style.drawControl(QStyle.CE_ItemViewItem, opt, painter, opt.widget)
+            painter.restore()
+
+
+def two_lines(what, where):
+    """(title, detail) of a row of the Watch tab. The address that a text ends with is the detail, in place of where."""
+    title = " ".join(what.split())
+    link = URL.search(title)
+    if link and link.start() and link.end() == len(title):
+        return title[:link.start()].rstrip(" :-–—") or title, link[0]
+    return title, where
+
+
+class WatchDelegate(QStyledItemDelegate):
+    """Draws an item whose text is "title\\ndetail": a bar in the color of its kind, the title with the time at its
+    right, and the detail below it, small and muted. The [tag] that a notice starts with has the accent
+    color."""
+
+    PAD = 7
+
+    @staticmethod
+    def small(font):
+        font = QFont(font)
+        if font.pointSizeF() > 0:
+            font.setPointSizeF(font.pointSizeF() * 0.9)
+        else:
+            font.setPixelSize(max(1, round(font.pixelSize() * 0.9)))
+        return font
+
+    def sizeHint(self, option, index):
+        return QSize(0, QFontMetrics(option.font).height() + 2 + QFontMetrics(self.small(option.font)).height()
+                     + 2 * self.PAD)
+
+    def paint(self, painter, option, index):
+        t = theme.current
+        title, _, detail = index.data(Qt.DisplayRole).partition("\n")
+        when = index.data(WHEN_ROLE)
+        selected = option.state & QStyle.State_Selected
+        row, small = option.rect, self.small(option.font)
+        metrics, small_metrics = QFontMetrics(option.font), QFontMetrics(small)
+        painter.save()
+        if selected or option.state & QStyle.State_MouseOver:
+            painter.fillRect(row, QColor(t.selection if selected else t.raised))
+        painter.fillRect(row.left(), row.bottom(), row.width(), 1, QColor(t.raised))
+        painter.fillRect(row.left(), row.top() + 4, 3, row.height() - 8,
+                         QColor(t.red if index.data(BAD_ROLE) else t.accent))
+        inner = row.adjusted(12, self.PAD, -8, -self.PAD)
+        top = QRect(inner.left(), inner.top(), inner.width(), metrics.height())
+        bottom = QRect(inner.left(), top.bottom() + 3, inner.width(), small_metrics.height())
+        room = top.width() - (small_metrics.horizontalAdvance(when) + 10 if when else 0)
+        painter.setFont(option.font)
+        painter.setPen(QColor(t.strong if selected else t.text))
+        title = metrics.elidedText(title, Qt.ElideRight, room)
+        tag = not index.data(BAD_ROLE) and TAG.match(title)
+        if tag:
+            painter.setPen(QColor(t.accent))
+            painter.drawText(top, Qt.AlignVCenter, tag[0])
+            painter.setPen(QColor(t.strong if selected else t.text))
+        skip = len(tag[0]) if tag else 0
+        painter.drawText(top.adjusted(metrics.horizontalAdvance(title[:skip]), 0, 0, 0), Qt.AlignVCenter, title[skip:])
+        painter.setFont(small)
+        painter.setPen(QColor(t.text if selected else t.muted))
+        painter.drawText(top, Qt.AlignVCenter | Qt.AlignRight, when)
+        painter.drawText(bottom, Qt.AlignVCenter, small_metrics.elidedText(detail, Qt.ElideRight, bottom.width()))
+        painter.restore()
+
+
 class WatchPanel(QWidget):
     """What needs the user in the repository on screen, and no more: the rest is in the Manage window."""
 
@@ -148,7 +243,8 @@ class WatchPanel(QWidget):
         self.manage_button = QToolButton(text="Manage…", autoRaise=True,
                                          toolTip="Routines, built-in checks and all results")
         self.manage_button.clicked.connect(lambda: self.manage.emit())
-        self.list = QListWidget(wordWrap=True, spacing=3)
+        self.list = QListWidget()
+        self.list.setItemDelegate(WatchDelegate(self.list))
         self.list.itemClicked.connect(lambda item: self.activated.emit(item.data(Qt.UserRole)))
         self.list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.list.customContextMenuRequested.connect(self.menu)
@@ -166,12 +262,11 @@ class WatchPanel(QWidget):
         self.foot.setText(foot)
         self.list.clear()
         for data, what, where, tip, bad, when in rows:
-            first = " ".join(filter(None, (when, '✖' if bad else '●', what)))  # the time leads
-            item = QListWidgetItem(f"{first}\n     {where}", self.list)
+            item = QListWidgetItem("\n".join(two_lines(what, where)), self.list)
             item.setData(Qt.UserRole, data)
-            item.setToolTip(tip)
-            highlight(item.font(), item.setFont)
-            item.setForeground(QColor(theme.current.red if bad else theme.current.accent))
+            item.setData(WHEN_ROLE, when)
+            item.setData(BAD_ROLE, bad)
+            item.setToolTip(tip if what in tip else f"{what}\n{tip}")  # the row may have no room for all of it
 
     def menu(self, pos):
         item = self.list.itemAt(pos)
@@ -183,11 +278,6 @@ class WatchPanel(QWidget):
             menu.exec(self.list.viewport().mapToGlobal(pos))
 
 
-def highlight(font, apply):
-    font.setBold(True)
-    apply(font)
-
-
 def table(columns):
     tree = QTreeWidget(rootIsDecorated=False)
     tree.setHeaderLabels(columns)
@@ -195,18 +285,16 @@ def table(columns):
 
 
 def fill(tree, rows):
-    """rows: (data, cells, tooltip, color, whether to highlight it) each. The selected row stays selected."""
+    """rows: (data, cells, tooltip, color) each. The selected row stays selected."""
     current = tree.currentItem() and tree.currentItem().data(0, Qt.UserRole)
     scroll = tree.verticalScrollBar().value()
     tree.clear()
-    for data, cells, tip, color, strong in rows:
+    for data, cells, tip, color in rows:
         item = QTreeWidgetItem(tree, cells)
         item.setData(0, Qt.UserRole, data)
         for column in range(len(cells)):
             item.setToolTip(column, tip)
             item.setForeground(column, QColor(color))
-            if strong:
-                highlight(item.font(column), lambda font: item.setFont(column, font))
         if data == current:
             tree.setCurrentItem(item)
     for column in range(tree.columnCount() - 1):
@@ -251,6 +339,7 @@ class ManageDialog(QDialog):
         self.tabs.addTab(page, "Built-in checks")
 
         self.results = table(["What", "Where", "When", "Result"])
+        self.results.setItemDelegateForColumn(0, TagDelegate(self.results))
         self.results.itemDoubleClicked.connect(
             lambda item, _: window.open_row(item.data(0, Qt.UserRole), self))
         self.tabs.addTab(self.results, "Results")
@@ -330,17 +419,15 @@ class ManageDialog(QDialog):
             return
         self.shown = found, results
         self.routines.blockSignals(True)
-        fill(self.routines, [(*row[:4], False) for row in found])
+        fill(self.routines, [row[:4] for row in found])
         for i, row in enumerate(found):
             self.routines.topLevelItem(i).setCheckState(0, Qt.Checked if row[4] else Qt.Unchecked)
         self.routines.resizeColumnToContents(0)
         self.routines.blockSignals(False)
-        rows = []
-        for r in results:
-            new = r["data"][0] == "notice" and r["state"] == "new"
-            color = theme.current.red if r["bad"] else theme.current.accent if new else theme.current.text
-            rows.append((r["data"], [r["what"], r["where"], r["when"], r["state"]], r["tip"], color, r["bad"] or new))
-        fill(self.results, rows)
+        fill(self.results, [(r["data"], [r["what"], r["where"], r["when"], r["state"]],
+                             r["tip"], theme.current.red if r["bad"] else theme.current.text) for r in results])
+        for i, r in enumerate(results):
+            self.results.topLevelItem(i).setData(0, TAG_ROLE, r["data"][0] == "notice")
 
     def number(self):
         item = self.routines.currentItem()

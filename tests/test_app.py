@@ -18,7 +18,9 @@ from worktree_cockpit.cli import new as cli_new
 from worktree_cockpit.cli import todo as cli_todo
 from worktree_cockpit.git import pane as git_pane
 from worktree_cockpit.terminal.console import Console
+from worktree_cockpit.widgets import theme
 from worktree_cockpit.widgets import todo as todo_panel
+from worktree_cockpit.widgets.routines import TAG_ROLE, WHEN_ROLE, TagDelegate, WatchPanel, fill, table
 
 
 @pytest.fixture(autouse=True)
@@ -1489,7 +1491,8 @@ def test_watch_tab_shows_only_the_problems_of_the_repository_on_screen(runnable)
     rows, foot = window.watch_panel.shown
     assert [row[1] for row in rows] == ["Could not check: Failed CI checks", "check needs you"]
     assert "1 ok" in foot and "1 in other repositories" in foot
-    assert re.match(r"\d\d:\d\d ✖ check needs you\n", window.watch_panel.list.item(1).text())  # the time leads
+    shown = window.watch_panel.list.item(1)
+    assert shown.text().startswith("check needs you\n") and re.fullmatch(r"\d\d:\d\d", shown.data(WHEN_ROLE))
     assert window.lower.tabText(1) == "Watch (2)" and window.lower.tabToolTip(1) == "repo"
     assert window.lower.tabText(0) == "To do" and window.lower.tabToolTip(0) == "repo"
     cards = {window.list.item(i).data(Qt.UserRole): window.list.item(i).text() for i in range(window.list.count())}
@@ -1518,6 +1521,45 @@ def test_notices_stay_until_marked_as_seen_and_only_the_newest_are_kept(runnable
     routines.add_notices(number, "NOTICE: v0 http://x/0")  # seen, and still kept: no news again
     window.refresh()
     assert len(window.watch_panel.shown[0]) == 4
+
+
+def test_only_the_tag_of_a_notice_is_colored(app, monkeypatch):
+    def picture(text, tagged, accent):
+        monkeypatch.setattr(theme, "current", SimpleNamespace(**{**vars(theme.current), "accent": accent}))
+        tree = table(["What", "Where"])
+        tree.setFocusPolicy(Qt.NoFocus)  # the look of a focused row depends on which window is active
+        tree.setItemDelegateForColumn(0, TagDelegate(tree))
+        tree.resize(500, 200)
+        fill(tree, [(1, [text, "Release"], "", theme.current.text)])
+        tree.topLevelItem(0).setData(0, TAG_ROLE, tagged)
+        tree.show()
+        app.processEvents()
+        image = tree.viewport().grab().toImage()
+        tree.close()
+        return image, tree.fontMetrics().horizontalAdvance("[Release]") + 20
+
+    def colored(text, tagged=True):
+        """The columns that change with the accent color, and where the tag ends."""
+        (one, end), (other, _) = picture(text, tagged, "#ff0000"), picture(text, tagged, "#00ff00")
+        return {x for x in range(one.width()) for y in range(one.height()) if one.pixel(x, y) != other.pixel(x, y)}, end
+
+    found, end = colored("[Release] v1.0.7: http://x/some/long/address")
+    assert found and max(found) < end
+    assert not colored("no tag [Release]")[0] and not colored("[CI] failed", tagged=False)[0]
+
+
+@pytest.mark.parametrize("what, where, text", [
+    ("[Release] v1.0.7: https://github.com/a/b", "Release", "[Release] v1.0.7\nhttps://github.com/a/b"),
+    ("[CI] main is green", "CI watch", "[CI] main is green\nCI watch"),
+    ("see https://a.b/c for more", "News", "see https://a.b/c for more\nNews"),
+    ("https://a.b/c", "News", "https://a.b/c\nNews"),
+    ("[Release]", "News", "[Release]\nNews"),
+    ("12 commits behind", "fix", "12 commits behind\nfix")])
+def test_a_watch_row_has_a_short_title_and_all_of_it_in_the_tooltip(app, what, where, text):
+    panel = WatchPanel()
+    panel.show_problems([(1, what, where, "C:/folder", False, "10:00")], "")
+    assert panel.list.item(0).text() == text
+    assert panel.list.item(0).toolTip() == f"{what}\nC:/folder"
 
 
 def test_default_branch_reads_as_not_checked_not_as_ok(runnable):
