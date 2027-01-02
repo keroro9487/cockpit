@@ -1224,20 +1224,20 @@ def titles(tabs):
     return [tabs.tabText(i) for i in range(tabs.count())]
 
 
-def test_each_session_has_its_own_run_commands(runnable, monkeypatch):
+def test_a_session_runs_the_commands_of_its_repository_until_it_has_its_own(runnable, monkeypatch):
     window = runnable.window
     assert not window.run_button.isEnabled()
-    shown = answer(monkeypatch, None, "serve", "other", "changed")
+    shown = answer(monkeypatch, None, "serve", "changed")
     window.select(runnable.main)
     window.run_button.click()  # cancelled
     assert not runnable.started and not window.runs
     window.run_button.click()
     window.select(runnable.tree)
-    assert window.run_button.text() == "Run"  # not the command of main
-    window.run_button.click()  # offered what main has, then changed
-    assert runnable.started == [(runnable.main, "serve"), (runnable.tree, "other")]
+    assert window.run_button.text() == "Run app" and [a.text() for a in window.run_actions] == ["app"]
+    window.run_button.click()  # without asking for a command again
+    assert runnable.started == [(runnable.main, "serve"), (runnable.tree, "serve")]
     window.run_edit_action.trigger()
-    assert shown == [[], [], [["app", "serve"]], [["app", "other"]]] and len(runnable.started) == 2  # runs nothing
+    assert shown == [[], [], [["app", "serve"]]] and len(runnable.started) == 2  # runs nothing
     window.settings.sync()
     again = main_window.Cockpit()
     assert again.commands_of(runnable.main) == {"app": "serve"}
@@ -1339,8 +1339,8 @@ def test_run_button_says_what_a_click_does(runnable, monkeypatch):
     assert (button.text(), stop.isEnabled()) == ("Run", False)
     button.click()
     assert (button.text(), stop.isEnabled()) == ("Restart app", True)
-    window.select(runnable.tree)  # nothing runs there, and it has no commands of its own
-    assert (button.text(), stop.isEnabled()) == ("Run", False)
+    window.select(runnable.tree)  # nothing runs there
+    assert (button.text(), stop.isEnabled()) == ("Run app", False)
     window.select(runnable.main)
     stop.trigger()  # not confirmed
     assert button.text() == "Restart app" and window.run_active(runnable.main)

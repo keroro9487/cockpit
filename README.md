@@ -46,7 +46,8 @@ new terminal.
 - **Routines** (same place): your own shell command or headless Claude prompt, on a schedule, while the app is open.
   A Claude routine only reads unless you allow more.
   A command's output line `NOTICE: …` shows as news in the Watch tab; the newest five are kept.
-- **Run** starts a repository's saved commands, each in its own tab. **Closing the app, tab or session stops them**;
+- **Run** starts a repository's saved commands, each in its own tab. A new session has those saved last in its
+  repository, until you edit them there. **Closing the app, tab or session stops them**;
   for a trading app, its stop-loss orders then no longer trigger, so the app asks first.
 - **Task progress** on the session cards: turn on **Task list** in the settings (costs some tokens).
 - Closing the app stops Claude; picking a session again resumes it. **Restart** picks up a new version.
@@ -80,7 +81,8 @@ uv run --with pytest pytest   # tests
 
 `preview.bat` (Linux: `preview.sh`) runs a worktree's code beside the app in daily use, to try out a task's work before
 **Accept**. It uses the `.venv` of the main checkout. To have it on the **Run** button, save `.\preview.bat` (Linux:
-`./preview.sh`) once as a Run command of a session in this repository; later sessions are offered it too.
+`./preview.sh`) once as a Run command of a session in this repository; the button of every session without commands of
+its own then says **Run preview**.
 
 The scripts set `WORKTREE_COCKPIT_PREVIEW=1`. The app then shows PREVIEW in its title and keeps its to-do lists, session
 requests, routines, log, notes and settings under `worktree_cockpit_preview` instead of `worktree_cockpit`, as do the

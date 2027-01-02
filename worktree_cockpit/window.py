@@ -72,7 +72,7 @@ class Cockpit(QMainWindow):
         # repository, as repo_key() names it -> its commands, [name, command line] each
         self.run_commands = {repo: [["app", saved]] if isinstance(saved, str) and saved else saved or []  # once one
                              for repo, saved in json.loads(self.settings.value("run_commands", "{}")).items()}
-        # session's worktree -> its own commands; those above only fill its editor the first time
+        # session's worktree -> its own commands; one not in here uses those above
         self.session_commands = json.loads(self.settings.value("session_commands", "{}"))
         # session's worktree -> the name of the command picked last, which the Run button stands for
         self.run_chosen = json.loads(self.settings.value("run_chosen", "{}"))
@@ -1217,8 +1217,10 @@ class Cockpit(QMainWindow):
     # ------------------------------------------------------------ run
 
     def commands_of(self, path):
-        """The commands of path's session, name -> command line."""
-        return dict(self.session_commands.get(path, []))
+        """The commands of path's session, name -> command line: those saved last in its repository, until it is
+        given its own."""
+        own = self.session_commands.get(path)
+        return dict(self.run_commands.get(self.repo_key(path), []) if own is None else own)
 
     def running(self, path=None, name=None):
         """(worktree, name) of the commands that have not ended; of one worktree, or one command in it, if given."""
@@ -1285,12 +1287,11 @@ class Cockpit(QMainWindow):
         self.update_run_button()
 
     def edit_run_commands(self):
-        """Have the user edit the session's commands; False if they cancelled. A session without any yet is offered
-        those saved last in its repository."""
+        """Have the user edit the session's commands; False if they cancelled. They are saved for its repository too,
+        for the sessions without their own."""
         path = self.current
         repo = self.repo_key(path)
-        rows = self.session_commands.get(path, self.run_commands.get(repo, []))
-        dialog = RunCommandsDialog(self, self.sessions[path]["name"], rows)
+        dialog = RunCommandsDialog(self, self.sessions[path]["name"], self.commands_of(path).items())
         if dialog.exec() != QDialog.Accepted:
             return False
         self.session_commands[path] = self.run_commands[repo] = dialog.commands()
