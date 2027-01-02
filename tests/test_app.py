@@ -582,7 +582,7 @@ def test_todo_cards_have_buttons_to_give_and_accept(app):
                     if panel.list.item(i).data(main_window.Qt.UserRole) == number)
 
     assert {n: row(n).data(todo_panel.ACTION_ROLE) for n in (first, reviewed, busy, untracked, finished)} == {
-        first: ["Mark done", "Give to Claude"], reviewed: ["Accept"], busy: [], untracked: ["Mark done"],
+        first: ["Mark done", "Give to Claude"], reviewed: ["Review", "Accept"], busy: [], untracked: ["Mark done"],
         finished: ["Undo"]}
 
     def click(number, label):
@@ -602,6 +602,28 @@ def test_todo_cards_have_buttons_to_give_and_accept(app):
         click(untracked, label)
         assert next(t for t in cli_todo.tasks("one") if t["id"] == untracked)["done"] is done
     assert panel.list.state() != todo_panel.QAbstractItemView.EditingState
+
+
+def test_todo_card_buttons_never_cover_the_text(app):
+    cli_todo.add("todo task 的按紐有時會 overlapp 而且不好按到，尤其是 review，我們應該要重新設計 UI " * 2, "one")
+    cli_todo.update(cli_todo.tasks("one")[0]["id"], state="review")
+    panel = todo_panel.TodoPanel()
+    panel.set_repo("one")
+    panel.show()
+    item, delegate = panel.list.item(1), panel.list.itemDelegate()  # below its separator
+    for width in (420, 240, 180, 420):  # only the width changes, and the card's height must follow
+        panel.resize(width, 500)
+        app.processEvents()
+        option = QStyleOptionViewItem()
+        panel.list.initViewItemOption(option)
+        option.widget, option.rect = panel.list, panel.list.visualItemRect(item)
+        card = delegate.placed(option, panel.list.indexFromItem(item))
+        review, accept = card.buttons["Review"], card.buttons["Accept"]
+        assert not review.intersects(accept)
+        for rect in (review, accept, card.label):
+            assert option.rect.contains(rect) and not rect.intersects(card.text_rect)
+        assert not card.label.intersects(review) and not card.label.intersects(accept)
+        assert option.rect.height() == delegate.sizeHint(option, panel.list.indexFromItem(item)).height()
 
 
 def test_todo_tasks_a_session_is_on_have_their_own_section(app):

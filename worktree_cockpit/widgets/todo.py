@@ -1,10 +1,12 @@
 """The to-do list of the left column."""
+import math
 import os
 import shutil
 import tempfile
+from types import SimpleNamespace
 
-from PySide6.QtCore import QEvent, QProcess, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QKeySequence, QPainter, QShortcut
+from PySide6.QtCore import QEvent, QPointF, QProcess, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter, QShortcut, QTextLayout, QTextOption
 from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QMenu,
                                QMessageBox, QPushButton, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
                                QVBoxLayout, QWidget)
@@ -18,12 +20,13 @@ STAR_ROLE = Qt.UserRole + 1  # Qt.UserRole holds the task id
 STATE_ROLE = Qt.UserRole + 2  # the state of a task that was given to Claude, "" for any other
 SECTION_ROLE = Qt.UserRole + 3  # the title of a separator row
 ACTION_ROLE = Qt.UserRole + 4  # what the buttons on a card say, from left to right
-DONE, UNDO, GIVE, ACCEPT = "Mark done", "Undo", "Give to Claude", "Accept"
+DONE, UNDO, GIVE, ACCEPT, REVIEW, ANSWER = "Mark done", "Undo", "Give to Claude", "Accept", "Review", "Answer"
+PAD, GAP, STAR = 10, 8, 28  # inside a card, between its buttons, and the size of the star's click target
 IN_PROGRESS = ("starting", "working", "ask", "review")  # a session has it; a queued one still waits with the others
 STATES = {  # what its card says under the text, and in which color of the theme
     "queued": ("Queued for Claude", "muted"), "starting": ("Starting…", "muted"),
     "failed": ("Could not start", "red"), "working": ("Claude is working on it", "accent"),
-    "ask": ("Needs you (click)", "red"), "review": ("Ready to review (click)", "green")}
+    "ask": ("Needs you", "red"), "review": ("Ready to review", "green")}
 SECTIONS = {"To do": "yellow", "In Progress": "accent", "Done": "green"}  # the theme's color of each separator
 AI_TOOL = "claude"
 # No tools, hooks or settings: the text may be pasted from anywhere
@@ -34,7 +37,9 @@ AI_ARGS = ["-p", "--model", "haiku", "--safe-mode", "--tools", "", "--no-session
 
 
 class TodoDelegate(QStyledItemDelegate):
-    """Draws each task as a card with a clickable star and buttons, and the separators of the sections."""
+    """Draws each task as a card, and the separators of the sections. A card has the star and the text on top, and
+    below them a row of their own for the state and the buttons. layout() places all of it, for drawing and for
+    clicks alike, so that nothing is ever drawn over the text."""
 
     def __init__(self, panel):
         super().__init__(panel)
@@ -44,109 +49,141 @@ class TodoDelegate(QStyledItemDelegate):
     def draw_icons(self):
         self.icons = {filled: star_icon(filled) for filled in (False, True)}
 
-    def initStyleOption(self, option, index):
-        super().initStyleOption(option, index)
-        if index.data(Qt.UserRole) is not None:
-            option.rect = option.rect.adjusted(4, 2, -4, -2)  # inside the card, which paint() draws
-            option.state &= ~(QStyle.State_Selected | QStyle.State_MouseOver)  # or the style fills a square
-            option.backgroundBrush = QBrush()
-            option.features |= QStyleOptionViewItem.HasDecoration
-            option.icon = self.icons[bool(index.data(STAR_ROLE))]
-            option.decorationSize = QSize(16, 16)
-            option.text = f"{option.text}\u2028"  # a line for the state and the buttons
+    def layout(self, option, index, width):
+        """Where everything of a card of that width is, from its top left corner."""
+        option = QStyleOptionViewItem(option)
+        self.initStyleOption(option, index)  # the item's own font
+        metrics = option.fontMetrics
+        left, right = PAD, width - PAD
+        text = QTextLayout(index.data(Qt.DisplayRole), option.font)
+        wrap = QTextOption()
+        wrap.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+        text.setTextOption(wrap)
+        text_left, height = left + STAR + 4, 0
+        text.beginLayout()
+        while (line := text.createLine()).isValid():  # measured as it is drawn: other scripts have taller lines
+            line.setLineWidth(max(right - text_left, 1))
+            line.setPosition(QPointF(0, height))
+            height += line.height()
+        text.endLayout()
+        top = max(PAD, PAD + (STAR - metrics.height()) // 2)
+        card = SimpleNamespace(
+            text=text, text_rect=QRect(text_left, top, right - text_left, math.ceil(height)),
+            star=QRect(left - 2, top + (metrics.height() - STAR) // 2, STAR, STAR), label=QRect(), buttons={})
+        bottom = max(card.text_rect.bottom(), card.star.bottom()) + 1
+        labels = index.data(ACTION_ROLE)
+        state = index.data(STATE_ROLE)
+        if labels or state:
+            tall = metrics.height() + 10
+            widths = [metrics.horizontalAdvance(label) + 24 for label in labels]
+            room = right - left - GAP * (len(widths) - 1)
+            if sum(widths) > room:  # a very narrow list
+                widths = [w * room // sum(widths) for w in widths]
+            used = sum(widths) + GAP * len(widths)
+            y = bottom + GAP
+            if state:
+                card.label = QRect(left, y, right - left - used, tall)
+                if metrics.horizontalAdvance(STATES[state][0]) > card.label.width():  # no room beside the buttons
+                    card.label = QRect(left, y, right - left, metrics.height())
+                    y += metrics.height() + (GAP if labels else 0)
+            x = right
+            for label, w in zip(reversed(labels), reversed(widths)):
+                card.buttons[label] = QRect(x - w, y, w, tall)
+                x -= w + GAP
+            bottom = y + tall if labels else card.label.bottom() + 1
+        card.height = bottom + PAD
+        return card
+
+    def placed(self, option, index):
+        """layout() at the card's place in the list."""
+        card = self.layout(option, index, option.rect.width())
+        origin = option.rect.topLeft()
+        for rect in (card.text_rect, card.star, card.label, *card.buttons.values()):
+            rect.translate(origin)
+        return card
 
     def paint(self, painter, option, index):
-        if index.data(Qt.UserRole) is not None:
-            selected = option.state & QStyle.State_Selected
-            fill = index.data(Qt.BackgroundRole) or QColor(
-                theme.current.raised if selected or option.state & QStyle.State_MouseOver else theme.current.surface)
-            painter.save()
-            painter.setRenderHint(QPainter.Antialiasing)
-            painter.setPen(QColor(theme.current.accent) if selected else Qt.NoPen)
-            painter.setBrush(fill)
-            painter.drawRoundedRect(option.rect.adjusted(2, 2, -2, -2), 6, 6)
-            painter.restore()
-            super().paint(painter, option, index)
-            self.paint_bottom(painter, option, index)
-            return
-        painter.save()
-        title = index.data(SECTION_ROLE)
-        painter.setPen(QColor(getattr(theme.current, SECTIONS[title])))
-        text = painter.boundingRect(option.rect, Qt.AlignCenter, title)
-        painter.drawText(option.rect, Qt.AlignCenter, title)
-        y = option.rect.center().y()
-        painter.drawLine(option.rect.left() + 4, y, text.left() - 6, y)
-        painter.drawLine(text.right() + 6, y, option.rect.right() - 4, y)
-        painter.restore()
-
-    def bottom_line(self, option, index):
-        """Where the last line of a card's text is, which holds the state and the buttons."""
-        option = QStyleOptionViewItem(option)
-        self.initStyleOption(option, index)
-        style = option.widget.style()
-        area = style.subElementRect(QStyle.SE_ItemViewItemText, option, option.widget)
-        margin = style.pixelMetric(QStyle.PM_FocusFrameHMargin, None, option.widget) + 1  # as the style keeps
-        metrics = option.fontMetrics
-        text = metrics.boundingRect(0, 0, area.width() - 2 * margin, 10000, Qt.TextWordWrap, option.text)
-        bottom = area.center().y() + min(area.height(), text.height()) // 2  # the text is centered in its area
-        return QRect(area.left() + margin, bottom - metrics.height() + 1, area.width() - 2 * margin, metrics.height())
-
-    def button_rects(self, option, index):
-        """The buttons of a card by their labels, side by side at the right end of its last line."""
-        line, rects = self.bottom_line(option, index), {}
-        right = line.right() + 1
-        for label in reversed(index.data(ACTION_ROLE)):
-            width = option.fontMetrics.horizontalAdvance(label) + 16
-            rects[label] = QRect(right - width, line.top() - 2, width, line.height() + 4)
-            right -= width + 6
-        return rects
-
-    def paint_bottom(self, painter, option, index):
-        line, buttons = self.bottom_line(option, index), self.button_rects(option, index)
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
+        if index.data(Qt.UserRole) is None:
+            title = index.data(SECTION_ROLE)
+            painter.setPen(QColor(getattr(theme.current, SECTIONS[title])))
+            text = painter.boundingRect(option.rect, Qt.AlignCenter, title)
+            painter.drawText(option.rect, Qt.AlignCenter, title)
+            y = option.rect.center().y()
+            painter.drawLine(option.rect.left() + 4, y, text.left() - 6, y)
+            painter.drawLine(text.right() + 6, y, option.rect.right() - 4, y)
+            painter.restore()
+            return
+        card = self.placed(option, index)
+        selected = option.state & QStyle.State_Selected
+        pointer = self.panel.list.pointer  # where the mouse is over the list, or None
+        fill = index.data(Qt.BackgroundRole) or QColor(
+            theme.current.raised if selected or option.state & QStyle.State_MouseOver else theme.current.surface)
+        painter.setPen(QColor(theme.current.accent) if selected else Qt.NoPen)
+        painter.setBrush(fill)
+        painter.drawRoundedRect(option.rect.adjusted(2, 2, -2, -2), 6, 6)
+        option = QStyleOptionViewItem(option)
+        self.initStyleOption(option, index)
+        painter.setFont(option.font)
+        self.icons[bool(index.data(STAR_ROLE))].paint(painter, card.star.adjusted(6, 6, -6, -6))
+        painter.setPen(index.data(Qt.ForegroundRole) or QColor(theme.current.text))
+        card.text.draw(painter, QPointF(card.text_rect.topLeft()))
+        plain = QFont(option.font)
+        plain.setStrikeOut(False)  # only the text of a done task is struck out
+        painter.setFont(plain)
         if index.data(STATE_ROLE):
             label, color = STATES[index.data(STATE_ROLE)]
-            line.setRight(min((button.left() - 6 for button in buttons.values()), default=line.right()))
             painter.setPen(QColor(getattr(theme.current, color)))
-            painter.drawText(line, Qt.AlignLeft | Qt.AlignVCenter,
-                             option.fontMetrics.elidedText(label, Qt.ElideRight, line.width()))
-        for label, button in buttons.items():
-            painter.setPen(QColor(theme.current.green if label == ACCEPT else theme.current.accent))
-            painter.drawRoundedRect(button, 4, 4)
-            painter.drawText(button, Qt.AlignCenter, label)
+            painter.drawText(card.label, Qt.AlignLeft | Qt.AlignVCenter,
+                             option.fontMetrics.elidedText(label, Qt.ElideRight, card.label.width()))
+        for label, button in card.buttons.items():
+            color = QColor(theme.current.green if label == ACCEPT else theme.current.accent)
+            hovered = pointer is not None and button.contains(pointer)
+            painter.setPen(color)
+            painter.setBrush(color if hovered else QColor(theme.current.raised))
+            painter.drawRoundedRect(button, 6, 6)
+            painter.setPen(QColor(theme.current.window) if hovered else color)
+            painter.drawText(button, Qt.AlignCenter,
+                             option.fontMetrics.elidedText(label, Qt.ElideRight, button.width() - 4))
         painter.restore()
 
     def sizeHint(self, option, index):
-        size = super().sizeHint(option, index)
-        return QSize(size.width(), size.height() + 10)
+        if index.data(Qt.UserRole) is None:
+            return QSize(0, super().sizeHint(option, index).height() + 10)
+        return QSize(0, self.layout(option, index, option.widget.viewport().width()).height)
+
+    def updateEditorGeometry(self, editor, option, index):
+        editor.setGeometry(self.placed(option, index).text_rect.adjusted(-2, -2, 2, 2))
 
     def star_rect(self, option, index):
-        option = QStyleOptionViewItem(option)
-        self.initStyleOption(option, index)
-        return option.widget.style().subElementRect(QStyle.SE_ItemViewItemDecoration, option, option.widget)
+        return self.placed(option, index).star
+
+    def button_rects(self, option, index):
+        """The buttons of a card by their labels, side by side at the right end of its last row."""
+        return self.placed(option, index).buttons
 
     def editorEvent(self, event, model, option, index):
         mouse = (QEvent.MouseButtonPress, QEvent.MouseButtonRelease, QEvent.MouseButtonDblClick)
-        if (event.type() in mouse and event.button() == Qt.LeftButton and index.data(Qt.UserRole) is not None
-                and self.star_rect(option, index).contains(event.position().toPoint())):
-            if event.type() == QEvent.MouseButtonRelease:
-                self.panel.toggle_star(self.panel.list.itemFromIndex(index))
-            return True  # a double click on the star must not start editing
         if event.type() in mouse and event.button() == Qt.LeftButton and index.data(Qt.UserRole) is not None:
-            pos = event.position().toPoint()
-            label = next((k for k, rect in self.button_rects(option, index).items() if rect.contains(pos)), None)
+            card, pos = self.placed(option, index), event.position().toPoint()
+            released = event.type() == QEvent.MouseButtonRelease
+            if card.star.contains(pos):
+                if released:
+                    self.panel.toggle_star(self.panel.list.itemFromIndex(index))
+                return True  # a double click on the star must not start editing
+            label = next((k for k, rect in card.buttons.items() if rect.contains(pos)), None)
             if label:
-                if event.type() == QEvent.MouseButtonRelease:
+                if released:
                     act = {DONE: self.panel.finish, UNDO: self.panel.reopen, GIVE: self.panel.give,
+                           REVIEW: self.panel.open_task, ANSWER: self.panel.open_task,
                            ACCEPT: self.panel.accept.emit}[label]
                     number = index.data(Qt.UserRole)  # later: all change the list that is handling this click
                     QTimer.singleShot(0, self.panel, lambda: act(number))
                 return True
-        if (event.type() == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton and index.data(STATE_ROLE)
-                and event.position().y() > option.rect.bottom() - option.fontMetrics.height() - 6):  # the state line
-            self.panel.open_task(index.data(Qt.UserRole))
-            return True
+            if released and index.data(STATE_ROLE) and pos.y() >= card.label.top():  # the state row
+                self.panel.open_task(index.data(Qt.UserRole))
+                return True
         return super().editorEvent(event, model, option, index)
 
 
@@ -154,8 +191,26 @@ class TodoList(QListWidget):
     """A list whose tasks can be dragged to another place."""
 
     def __init__(self):
-        super().__init__(wordWrap=True)
+        super().__init__()
         self.setDragDropMode(QAbstractItemView.InternalMove)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.setMouseTracking(True)
+        self.pointer = None
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if event.size().width() != event.oldSize().width():  # a card's height follows from the width
+            self.scheduleDelayedItemsLayout()  # Qt's Adjust mode does this only for a new height
+
+    def mouseMoveEvent(self, event):
+        self.pointer = event.position().toPoint()
+        self.viewport().update()  # the button under the mouse lights up
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event):
+        self.pointer = None
+        self.viewport().update()
+        super().leaveEvent(event)
 
     def dropEvent(self, event):
         pos = event.position().toPoint()
@@ -284,7 +339,7 @@ class TodoPanel(QWidget):
             item.setData(STATE_ROLE, state)
             # Not for a task that Stop tracking left with a session: one click would drop it and its report
             give = (self.repo and not todo["done"] and (state == "failed" or not state and not todo.get("session")))
-            action = [ACCEPT] if state == "review" else [GIVE] if give else []
+            action = {"review": [REVIEW, ACCEPT], "ask": [ANSWER]}.get(state, [GIVE] if give else [])
             # No Mark done while a session is on the task: it would not merge the work. Space and the menu still do it
             finish = [UNDO] if todo["done"] else [] if state in IN_PROGRESS else [DONE]
             item.setData(ACTION_ROLE, [*finish, *action])
