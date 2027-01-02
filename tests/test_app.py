@@ -808,6 +808,22 @@ def test_board_takes_the_place_of_the_session_until_one_is_picked(app, monkeypat
 
     window.board.open_task(2)  # Answer: to its session
     assert not window.on_board() and window.current == "gone"
+    for panel, column in ((window.board, 2), (window.todos, 0)):  # so does a click on the text of its card
+        window.show_board(panel is window.board)
+        window.show_session(None)
+        panel.set_repo("one")
+        app.processEvents()
+        widget = panel.lists[column]
+        item = next(widget.item(i) for i in range(widget.count()) if widget.item(i).text() == "now")
+        pos = widget.visualItemRect(item).topLeft() + QPoint(60, 14)
+        QTest.mouseClick(widget.viewport(), main_window.Qt.LeftButton, pos=pos)
+        app.processEvents()
+        assert not window.on_board() and window.current == "gone"
+    QTest.mouseDClick(widget.viewport(), main_window.Qt.LeftButton, pos=pos)  # beside the session it still edits
+    app.processEvents()
+    assert widget.state() == widget.State.EditingState
+    widget.closePersistentEditor(item)
+    widget.setCurrentItem(None)
     window.show_board(True)
     window.remove("gone")  # as Abandon does: the board stays, with its list
     assert window.on_board() and window.board.repo == "one" and window.current is None

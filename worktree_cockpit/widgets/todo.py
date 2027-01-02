@@ -203,9 +203,9 @@ class TodoDelegate(QStyledItemDelegate):
                     number = index.data(Qt.UserRole)  # later: all change the list that is handling this click
                     QTimer.singleShot(0, self.panel, lambda: act(number))
                 return True
-            if released and index.data(STATE_ROLE) and pos.y() >= card.label.top():  # the state row
-                self.panel.open_task(index.data(Qt.UserRole))
-                return True
+            if released:
+                number = index.data(Qt.UserRole)  # later: this changes the list that is handling this click
+                QTimer.singleShot(0, self.panel, lambda: self.panel.show_session(number))
         return super().editorEvent(event, model, option, index)
 
 
@@ -308,7 +308,7 @@ class TodoList(QListWidget):
 class TodoPanel(QWidget):
     """The to-do list of one repository: the backlog, where new ones go, those to do, which the app starts sessions
     for, those a session is on, and the done ones. Space or the right-click menu to finish, double-click to change, drag to reorder, click
-    the star (or S), Del to delete.
+    the star (or S), Del to delete. A click on a task in In Progress shows its session.
 
     Each of columns is a list with those sections. With more than one the panel is the board, which has a page to itself."""
 
@@ -546,6 +546,19 @@ class TodoPanel(QWidget):
             cli_todo.remove(item.data(Qt.UserRole))
             self.load()
 
+    def show_session(self, number):
+        """Show the session that is on a task in In Progress, as a click on its card does."""
+        task = next((t for t in cli_todo.tasks(self.repo) if t["id"] == number), None)
+        if task and task.get("session") and cli_todo.section(task) == cli_todo.IN_PROGRESS:
+            self.go.emit(task["session"])
+
+    def edit_task(self, number):
+        for widget in self.lists:
+            for i in range(widget.count()):
+                if widget.item(i).data(Qt.UserRole) == number:
+                    widget.editItem(widget.item(i))
+                    return
+
     def open_task(self, number):
         """Show the session of a task given to Claude, with its report or question if there is one."""
         task = next((t for t in cli_todo.tasks(self.repo) if t["id"] == number), None)
@@ -622,6 +635,8 @@ class TodoPanel(QWidget):
             # a card has no button for these
             menu.addAction(UNDO if done else DONE).triggered.connect(
                 lambda: (self.reopen if done else self.finish)(number))
+            # a double click cannot do this on the board's In Progress: the first click leaves for the session
+            menu.addAction("Edit").triggered.connect(lambda: self.edit_task(number))
             star = not item.data(STAR_ROLE)
             menu.addAction("Star" if star else "Unstar").triggered.connect(
                 lambda: (cli_todo.update(number, star=star), self.load()))
