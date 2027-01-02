@@ -24,6 +24,7 @@ STATES = {  # what its card says under the text, and in which color of the theme
     "queued": ("Queued for Claude", "muted"), "starting": ("Starting…", "muted"),
     "failed": ("Could not start", "red"), "working": ("Claude is working on it", "accent"),
     "ask": ("Needs you (click)", "red"), "review": ("Ready to review (click)", "green")}
+SECTIONS = {"To do": "yellow", "In Progress": "accent", "Done": "green"}  # the theme's color of each separator
 AI_TOOL = "claude"
 # No tools, hooks or settings: the text may be pasted from anywhere
 AI_ARGS = ["-p", "--model", "haiku", "--safe-mode", "--tools", "", "--no-session-persistence", "--system-prompt",
@@ -69,8 +70,8 @@ class TodoDelegate(QStyledItemDelegate):
             self.paint_bottom(painter, option, index)
             return
         painter.save()
-        painter.setPen(QColor(theme.current.muted))
         title = index.data(SECTION_ROLE)
+        painter.setPen(QColor(getattr(theme.current, SECTIONS[title])))
         text = painter.boundingRect(option.rect, Qt.AlignCenter, title)
         painter.drawText(option.rect, Qt.AlignCenter, title)
         y = option.rect.center().y()
