@@ -22,11 +22,14 @@ new terminal.
 
 - **New session** (**+**): pick a repository and a branch. Claude runs in `<worktree folder>/<project>/<branch>`,
   or in the repository folder if the branch is empty.
-- **To-do list**: type a rough note and press **AI** (Ctrl+Enter), Claude shortens it into a task. Press **Give to
-  Claude** on a task: a session does it in its own worktree, without pushing, on Sonnet unless the settings name
-  another model. Two such tasks run at a time, starred ones first. The card shows its state: queued, working, needs
-  you or ready to review. A task that a session is on moves to the **In Progress** section, between the tasks still to
-  do and the done ones (each list keeps the 3 finished last; older done tasks are deleted). Press **Review** or **Answer** on its card for the session and its report. **Stop**, on a card that is working or needs you, ends that Claude and puts the task back with those to do; the session and worktree stay, and **Reconnect to its session** in the right-click menu takes it up again. **Accept**, in that report or in the right-click
+- **To-do list**: type a rough note and press **AI** (Ctrl+Enter), Claude shortens it into a task. New tasks go to
+  the **Backlog**, where nothing happens to them. Move one to **To do** (button or drag) and the app starts a session
+  for it in its own worktree, without pushing, on Sonnet unless the settings name another model. It does so once none
+  of your own sessions has been at work for 10 minutes (see the settings), two tasks at a time, starred ones first,
+  until To do is empty or you are back at work; with 3 tasks of a repository waiting for you, it starts no more of
+  them. The title of To do says what it waits for. **Start now** in the right-click menu waits only for a free place.
+  **Auto** turns the pickup off for a repository. The card shows a task's state: queued, working, needs
+  you or ready to review. A task that a session is on is under **In Progress** (each list keeps the 3 finished last; older done tasks are deleted). Press **Review** or **Answer** on its card for the session and its report. **Stop**, on a card that is working or needs you, ends that Claude and puts the task back in the backlog; the session and worktree stay, and **Reconnect to its session** in the right-click menu takes it up again. **Accept**, in that report or in the right-click
   menu of a task that is ready to review, rebases its branch
   onto the main checkout and fast-forwards that, keeping
   what is not committed there (conflicts go back to the session, and it is accepted once they are
@@ -54,7 +57,8 @@ new terminal.
 ## Settings
 
 Theme, fonts, terminal background image, worktree folder, Ask session folder, diff tool (a command that takes two
-files, such as `code --wait --diff`; default: git's `diff.tool`, else Meld) and the model of AI Commit.
+files, such as `code --wait --diff`; default: git's `diff.tool`, else Meld), the models of AI Commit and of To do tasks, and how long
+you have to be idle before To do tasks are started.
 
 Optional files:
 

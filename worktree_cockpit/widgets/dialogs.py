@@ -200,7 +200,7 @@ class SettingsDialog(QDialog):
     """
 
     def __init__(self, parent, family, size, diff_size, git_size, changed, commit_model, paths, theme_name, themed,
-                 task_list=False, picture=("", 20), pictured=None, task_model=TASK_MODEL):
+                 task_list=False, picture=("", 20), pictured=None, task_model=TASK_MODEL, task_idle=10):
         super().__init__(parent)
         self.setWindowTitle("Settings")
         self.theme = QComboBox()
@@ -235,7 +235,10 @@ class SettingsDialog(QDialog):
         self.commit_model = model_box("Same as the chat", commit_model)
         self.commit_model.setToolTip("Commits in the background, on a copy of the conversation")
         self.task_model = model_box("Claude's default", task_model)
-        self.task_model.setToolTip("For sessions started with Give to Claude on the to-do list")
+        self.task_model.setToolTip("For the sessions that the app starts for tasks in To do")
+        self.task_idle = QSpinBox(minimum=0, maximum=600, value=task_idle, suffix=" min", specialValueText="At once")
+        self.task_idle.setToolTip("How long none of your own sessions was at work before the tasks in To do are started.\n"
+                                  "At once: they do not wait for that")
         self.task_list = QCheckBox("Show progress on the cards (after Restart)", checked=task_list)
         self.task_list.setToolTip("Gives Claude its task tools, which use some more tokens.\n"
                                   "Claude decides when to keep a list, mostly for work of several steps.")
@@ -258,7 +261,8 @@ class SettingsDialog(QDialog):
                     ("Folders", (("Create worktrees in", self.paths["worktree_dir"]),
                                  ("Run Ask session in", self.paths["ask_dir"]))),
                     ("Git", (("Diff tool", self.paths["diff_tool"]), ("AI Commit model", self.commit_model))),
-                    ("Claude", (("Give to Claude model", self.task_model), ("Task list", self.task_list))))
+                    ("Claude", (("To do task model", self.task_model), ("Start To do after idle", self.task_idle),
+                                ("Task list", self.task_list))))
         lay = QVBoxLayout(self)
         forms = []
         for title, rows in sections:

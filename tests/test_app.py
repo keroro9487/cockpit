@@ -488,31 +488,31 @@ def test_todo_list_is_shared_by_app_and_claude(app, capsys, monkeypatch, tmp_pat
     panel.add()
     cli_todo.main(["add", "review PR"])
     panel.load()
-    assert [panel.list.item(i).text() for i in range(panel.list.count())] == ["write tests", "review PR"]
+    assert [panel.list.item(i).text() for i in range(panel.list.count())] == ["", "write tests", "review PR"]
 
-    panel.list.item(1).setText("review the PR")
-    panel.toggle_done(panel.list.item(0))
+    panel.list.item(2).setText("review the PR")
+    panel.toggle_done(panel.list.item(1))
     capsys.readouterr()
     cli_todo.main(["list"])
-    assert capsys.readouterr().out == "  1 [x] write tests\n  2 [ ] review the PR\n"
-    assert panel.list.item(2).font().strikeOut()
+    assert capsys.readouterr().out == "Backlog:\n  2 [ ] review the PR\nDone:\n  1 [x] write tests\n"
+    assert panel.list.item(3).font().strikeOut()
 
-    panel.toggle_star(panel.list.item(0))
-    assert panel.list.item(0).data(main_window.Qt.BackgroundRole) == main_window.QColor(main_window.theme.current.star_bg)
-    assert panel.list.item(0).text() == "review the PR"  # the star is only drawn
+    panel.toggle_star(panel.list.item(1))
+    assert panel.list.item(1).data(main_window.Qt.BackgroundRole) == main_window.QColor(main_window.theme.current.star_bg)
+    assert panel.list.item(1).text() == "review the PR"  # the star is only drawn
     capsys.readouterr()
     cli_todo.main(["list"])
     assert "  2 [ ] ★ review the PR\n" in capsys.readouterr().out
     cli_todo.main(["unstar", "2"])
     panel.load()
-    assert panel.list.item(0).data(main_window.Qt.BackgroundRole) is None
+    assert panel.list.item(1).data(main_window.Qt.BackgroundRole) is None
     cli_todo.main(["star", "2"])
 
-    assert [panel.list.item(i).data(main_window.Qt.UserRole) for i in range(3)] == [2, None, 1]  # done ones below
-    panel.delete(panel.list.item(1))  # the separator is not a task
-    assert panel.list.count() == 3
+    assert [panel.list.item(i).data(main_window.Qt.UserRole) for i in range(4)] == [None, 2, None, 1]  # done ones below
+    panel.delete(panel.list.item(2))  # the separator is not a task
+    assert panel.list.count() == 4
 
-    panel.delete(panel.list.item(2))
+    panel.delete(panel.list.item(3))
     cli_todo.main(["done", "2"])
     panel.load()
     assert panel.list.count() == 2 and panel.list.item(1).data(todo_panel.ACTION_ROLE) == ["Undo"]
@@ -529,14 +529,14 @@ def test_todo_list_per_repository(app, capsys, monkeypatch, tmp_path):
     cli_todo.add("elsewhere", "")
     monkeypatch.chdir(worktree)
     cli_todo.main(["add", "here"])
-    assert capsys.readouterr().out == "  2 [ ] here\n"
+    assert capsys.readouterr().out == "Backlog:\n  2 [ ] here\n"
     with pytest.raises(SystemExit):
         cli_todo.main(["rm", "1"])  # another list's task
 
     panel = main_window.TodoPanel()
     panel.list.setCurrentRow(0)
     panel.set_repo(cli_todo.repo_of(main))
-    assert [panel.list.item(i).text() for i in range(panel.list.count())] == ["here"]
+    assert [panel.list.item(i).text() for i in range(panel.list.count())] == ["", "here", ""]  # between Backlog and To do
     assert panel.list.currentItem() is None
 
 
@@ -544,18 +544,18 @@ def test_todo_drag_and_star_click(app):
     for text in ("a", "b", "c"):
         cli_todo.add(text, "")
     panel = main_window.TodoPanel()
-    texts = lambda: [panel.list.item(i).text() for i in range(panel.list.count())]
-    panel.list.drop_at(panel.list.item(2), 0)
+    texts = lambda: [panel.list.item(i).text() for i in range(1, panel.list.count())]  # below the separator
+    panel.list.drop_at(panel.list.item(3), 0)
     assert texts() == ["c", "a", "b"]
-    panel.list.drop_at(panel.list.item(0), 3)
+    panel.list.drop_at(panel.list.item(1), 4)
     assert texts() == ["a", "b", "c"]
 
     panel.resize(300, 300)
     panel.show()
-    delegate, index = panel.list.itemDelegate(), panel.list.indexFromItem(panel.list.item(1))
+    delegate, index = panel.list.itemDelegate(), panel.list.indexFromItem(panel.list.item(2))
     option = QStyleOptionViewItem()
     panel.list.initViewItemOption(option)  # as the view fills it: a hand-made one puts the star elsewhere
-    option.widget, option.rect = panel.list, panel.list.visualItemRect(panel.list.item(1))
+    option.widget, option.rect = panel.list, panel.list.visualItemRect(panel.list.item(2))
     pos = delegate.star_rect(option, index).center()
     for starred in (True, False):
         QTest.mouseClick(panel.list.viewport(), main_window.Qt.LeftButton, pos=pos)
@@ -583,7 +583,7 @@ def test_todo_cards_have_buttons_to_give_and_review(app):
                     if panel.list.item(i).data(main_window.Qt.UserRole) == number)
 
     assert {n: row(n).data(todo_panel.ACTION_ROLE) for n in (first, reviewed, busy, untracked, finished)} == {
-        first: ["Give to Claude"], reviewed: ["Review"], busy: ["Stop"], untracked: [],
+        first: ["Move to To do"], reviewed: ["Review"], busy: ["Stop"], untracked: [],
         finished: ["Undo"]}
 
     def click(number, label):
@@ -599,8 +599,10 @@ def test_todo_cards_have_buttons_to_give_and_review(app):
     assert shown == ["there"] and accepted == []
     next(b for b in panel.report.buttons() if b.text() == "Accept").click()  # it is in the report instead
     assert accepted == [reviewed]
-    click(first, "Give to Claude")
-    assert cli_todo.tasks("one")[0]["state"] == "queued" and row(first).data(todo_panel.ACTION_ROLE) == []
+    click(first, "Move to To do")
+    assert cli_todo.tasks("one")[0]["state"] == "queued"
+    click(first, "Back to Backlog")
+    assert cli_todo.tasks("one")[0]["state"] == ""
     is_done = lambda: next(t for t in cli_todo.tasks("one") if t["id"] == untracked)["done"]
     panel.activateWindow()  # the report box took the focus, and Space works only on the focused list
     panel.list.setFocus()
@@ -636,27 +638,35 @@ def test_todo_card_buttons_never_cover_the_text(app):
 
 def test_todo_tasks_a_session_is_on_have_their_own_section(app):
     for text in ("a", "b", "c", "d", "e"):
-        cli_todo.add(text, "")
+        cli_todo.add(text, "one")
     cli_todo.update(2, state="working")
     cli_todo.update(3, state="queued")
     cli_todo.update(4, state="review")
     cli_todo.update(5, done=True)
     panel = main_window.TodoPanel()
+    panel.set_repo("one")
 
     def rows():
         items = [panel.list.item(i) for i in range(panel.list.count())]
         return [item.data(todo_panel.SECTION_ROLE) if item.data(main_window.Qt.UserRole) is None else item.text()
                 for item in items]
 
-    assert rows() == ["To do", "a", "c", "In Progress", "b", "d", "Done", "e"]
-    panel.list.drop_at(panel.list.item(5), 1)  # d, dragged up to a: it stays in progress, before b
-    assert rows() == ["To do", "a", "c", "In Progress", "d", "b", "Done", "e"]
-    panel.list.drop_at(panel.list.item(2), 0)  # c, dragged to the top: the first of those still to do
-    assert rows() == ["To do", "c", "a", "In Progress", "d", "b", "Done", "e"]
-    cli_todo.update(2, state="")
-    cli_todo.update(4, done=True)
+    assert rows() == ["Backlog", "a", "To do", "c", "In Progress", "b", "d", "Done", "e"]
+    panel.list.drop_at(panel.list.item(6), 1)  # d, dragged up to a: it stays in progress, before b
+    assert rows() == ["Backlog", "a", "To do", "c", "In Progress", "d", "b", "Done", "e"]
+    panel.list.drop_at(panel.list.item(1), 3)  # a, from the backlog to before c: the first to be picked up
+    assert rows() == ["Backlog", "To do", "a", "c", "In Progress", "d", "b", "Done", "e"]
+    assert next(t for t in cli_todo.load() if t["id"] == 1)["state"] == "queued"
+    panel.list.drop_at(panel.list.item(3), 0)  # c, onto the separator of the empty backlog
+    assert rows() == ["Backlog", "c", "To do", "a", "In Progress", "d", "b", "Done", "e"]
+    panel.list.drop_at(panel.list.item(3), 2)  # to the end of the backlog
+    assert rows() == ["Backlog", "c", "a", "To do", "In Progress", "d", "b", "Done", "e"]
+    panel.list.drop_at(panel.list.item(1), 4)  # to the empty To do
+    assert rows() == ["Backlog", "a", "To do", "c", "In Progress", "d", "b", "Done", "e"]
+    cli_todo.update(1, session="untracked")
     panel.load()
-    assert rows() == ["c", "a", "b", "Done", "d", "e"]
+    panel.list.drop_at(panel.list.item(1), 3)  # a drag must not drop the session it still has
+    assert rows()[1] == "a" and next(t for t in cli_todo.load() if t["id"] == 1)["session"] == "untracked"
 
 
 def test_font_setting_is_kept_on_ok_and_restored_on_cancel(app, monkeypatch, tmp_path):
@@ -1610,6 +1620,9 @@ def test_queued_tasks_are_started_a_few_at_a_time(app, monkeypatch, tmp_path):
         cli_todo.update(number, state="queued")
     cli_todo.update(ids[2], star=True)
     window = main_window.Cockpit()
+    window.take_task()
+    assert started == []  # the idle time counts from the start of the app
+    window.idle_since -= 60 * main_window.IDLE_MINUTES
     assert main_window.branch_for("ABC-12 fix the login", 3) == "ABC-12_fix_the_login"
     assert main_window.branch_for("修登入", 4) == "task-4"
 
@@ -1619,6 +1632,98 @@ def test_queued_tasks_are_started_a_few_at_a_time(app, monkeypatch, tmp_path):
     window.task_failed(ids[2])
     window.take_task()
     assert [args[2] for args in started] == ["three", "one", "two"]
+
+
+@pytest.fixture
+def pickup(app, monkeypatch):
+    """A window whose started sessions are only noted, and a task "first" in To do of the repository "one"."""
+    monkeypatch.setattr(main_window.Cockpit, "poll", lambda self: None)
+    window, started, clock = main_window.Cockpit(), [], SimpleNamespace(now=1e6)
+    monkeypatch.setattr(main_window.time, "monotonic", lambda: clock.now)
+    monkeypatch.setattr(window, "new_session", lambda repo, branch, text, *args, **kw: started.append(text))
+    status = {}
+    monkeypatch.setattr(window, "live", lambda path: {"status": status.get(path)})
+    window.idle_since = clock.now
+    cli_todo.add("first", "one")
+    number = cli_todo.load()[0]["id"]
+    cli_todo.place(number, cli_todo.TODO)
+
+    def after(minutes):
+        clock.now += 60 * minutes
+        window.note_activity()
+        window.take_task()
+        return started
+
+    return SimpleNamespace(window=window, after=after, status=status, number=number,
+                           note=lambda: window.pickup_note("one", cli_todo.load()))
+
+
+def test_tasks_are_picked_up_only_once_the_user_is_idle(pickup):
+    window = pickup.window
+    window.sessions = {"mine": {"id": "x", "name": "mine"}, "bot": {"id": "y", "name": "bot"}}
+    cli_todo.add("other", "one")
+    cli_todo.update(2, state="working", session="bot")
+    pickup.status.update(mine="busy", bot="busy")
+    assert pickup.after(30) == [] and pickup.note() == "starts in 10 min"
+    pickup.status["mine"] = "waiting"  # for the user, who is away; the task's session does not count
+    assert pickup.after(9) == [] and pickup.note() == "starts in 1 min"
+    pickup.status[main_window.ASK] = "busy"  # the side chat is the user's too
+    assert pickup.after(1) == []
+    del pickup.status[main_window.ASK]
+    assert pickup.after(10) == ["first"]
+
+    window.settings.setValue("task_idle", 0)
+    cli_todo.place(2, cli_todo.TODO)  # a session has it
+    cli_todo.add("third", "one")
+    assert pickup.after(0) == ["first"]  # it is in the backlog
+    pickup.status["mine"] = "busy"
+    cli_todo.update(2, state="")
+    cli_todo.place(3, cli_todo.TODO)
+    assert pickup.after(0) == ["first", "third"]  # at once
+
+
+def test_pickup_pauses_while_too_many_tasks_wait_for_the_user(pickup):
+    for number, state in ((2, "review"), (3, "ask"), (4, "review")):
+        cli_todo.add(state, "one")
+        cli_todo.update(number, state=state, session=str(number))
+        pickup.window.sessions[str(number)] = {"id": "x", "name": "x"}
+    assert pickup.after(20) == [] and pickup.note() == "paused: 3 waiting for you"
+    cli_todo.add("elsewhere", "two")
+    cli_todo.place(5, cli_todo.TODO)
+    assert pickup.after(0) == ["elsewhere"]  # only that repository is paused
+    cli_todo.update(4, done=True)
+    assert pickup.after(0) == ["elsewhere", "first"]
+
+
+def test_auto_pickup_can_be_turned_off_and_start_now_goes_first(pickup):
+    window = pickup.window
+    window.todos.set_repo("one")
+    assert window.todos.auto.text() == "Auto on"
+    window.todos.auto.click()
+    assert window.todos.auto.text() == "Auto off"
+    assert pickup.after(20) == [] and pickup.note() == "auto pickup off"
+    assert main_window.Cockpit().auto_off == ["one"]  # kept
+    window.idle_since += 1200  # and not idle either
+    window.todos.give(pickup.number, now=True)
+    item = window.todos.list.item(2)  # below the two separators
+    assert item.data(todo_panel.STATE_ROLE) == "now"
+    assert pickup.after(0) == ["first"]
+    window.todos.auto.click()
+    assert window.auto_off == []
+
+
+def test_claude_moves_tasks_between_the_backlog_and_to_do(capsys, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    cli_todo.main(["add", "fix"])
+    cli_todo.main(["todo", "1"])
+    assert capsys.readouterr().out == "Backlog:\n  1 [ ] fix\nTo do:\n  1 [ ] fix\n"
+    cli_todo.main(["backlog", "1"])
+    assert capsys.readouterr().out == "Backlog:\n  1 [ ] fix\n"
+    cli_todo.update(1, state="working", session="there")
+    for command in ("todo", "backlog"):
+        with pytest.raises(SystemExit):
+            cli_todo.main([command, "1"])
+    assert cli_todo.load()[0]["state"] == "working"
 
 
 def test_the_state_of_a_task_follows_its_session(app, monkeypatch, tmp_path):

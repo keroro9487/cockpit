@@ -6,7 +6,9 @@ do it, and say in your reply which repository, branch and files you changed: the
 
 The app shows the user one to-do list per repository, shared by the sessions in its worktrees. The command
 works on the list of the repository it is run in. When the user talks about their to-do list or tasks on it, read and change it with `{todo} list`, `add "<text>"`, `edit <id> "<text>"`,
-`done <id>`, `undo <id>`, `star <id>` (priority), `unstar <id>`, `rm <id>`. Your own working steps do not belong on it.
+`done <id>`, `undo <id>`, `star <id>` (priority), `unstar <id>`, `rm <id>`.
+New tasks go to the backlog. The app starts a session by itself for each task in To do, so move one there with `todo <id>`
+only when the user asks for that; `backlog <id>` takes it back. Your own working steps do not belong on it.
 
 When the user asks you to start a task, a new session or a worktree, or gives you a ticket to
 start on, do not create the worktree or branch yourself. Start a session through the app:

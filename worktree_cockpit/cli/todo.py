@@ -19,6 +19,7 @@ if sys.platform == "win32":
 else:
     import fcntl
 
+BACKLOG, TODO, IN_PROGRESS, DONE = "Backlog", "To do", "In Progress", "Done"  # the sections of a list
 KEEP_DONE = 3  # done tasks of each list; the ones finished before them are deleted
 
 
@@ -117,6 +118,30 @@ def hand_back(number, **fields):
     return bool(found)
 
 
+def section(todo):
+    """Where a task is. New ones are in the backlog; the app starts sessions only for those in To do."""
+    if todo["done"]:
+        return DONE
+    state = todo.get("state")
+    if state in ("starting", "working", "ask", "review"):  # a session has it
+        return IN_PROGRESS
+    return TODO if state == "queued" else BACKLOG
+
+
+def place(number, where, now=False, drop_session=False):
+    """Move a task between the backlog and To do; now: to start without waiting for the user to be idle. False if it is
+    in neither, or if a session that is no longer tracked has it, unless that is to be dropped with its report."""
+    with changing() as todos:
+        todo = next((t for t in todos if t["id"] == number), None)
+        if not todo or section(todo) not in (BACKLOG, TODO) or todo.get("session") and not drop_session:
+            return False
+        if where == TODO:
+            todo.update(state="queued", now=now, session="", report="", was="", stopped="")
+        elif section(todo) == TODO:  # one in the backlog already keeps that it failed
+            todo.update(state="", now=False)
+    return True
+
+
 def move(number, before):
     """Put a task in front of the task `before`, or at the end if that is None."""
     with changing() as todos:
@@ -136,7 +161,7 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list")
     commands.add_parser("add").add_argument("text")
-    for name in ("done", "undo", "star", "unstar", "rm"):
+    for name in ("done", "undo", "star", "unstar", "rm", "todo", "backlog"):
         commands.add_parser(name).add_argument("id", type=int)
     edit = commands.add_parser("edit")
     edit.add_argument("id", type=int)
@@ -161,12 +186,20 @@ def main(argv=None):
             remove(args.id)
         elif args.command == "edit":
             update(args.id, text=" ".join(args.text.split()))
+        elif args.command in ("todo", "backlog"):
+            if not place(args.id, TODO if args.command == "todo" else BACKLOG):
+                sys.exit(f"task {args.id} is done, or a session has it")
         elif args.command in ("star", "unstar"):
             update(args.id, star=args.command == "star")
         else:
             update(args.id, done=args.command == "done")
-    for todo in tasks(repo):
-        print(f"{todo['id']:>3} [{'x' if todo['done'] else ' '}] {'★ ' if todo.get('star') else ''}{todo['text']}")
+    todos = tasks(repo)
+    for title in (BACKLOG, TODO, IN_PROGRESS, DONE):
+        found = [t for t in todos if section(t) == title]
+        if found:
+            print(f"{title}:")
+        for todo in found:
+            print(f"{todo['id']:>3} [{'x' if todo['done'] else ' '}] {'★ ' if todo.get('star') else ''}{todo['text']}")
 
 
 if __name__ == "__main__":

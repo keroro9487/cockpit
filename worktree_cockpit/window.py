@@ -2,6 +2,7 @@
 import ctypes
 import glob
 import json
+import math
 import os
 import re
 import shutil
@@ -48,6 +49,8 @@ POLL_MS = 2000
 WATCH_MINUTES = 5  # unless set: how often a repository's worktrees are looked at: it fetches, and asks GitHub
 TODO_HEADER = "todo"  # the row above the sessions that were given a task of a to-do list
 MAX_TASKS = 2  # queued tasks of the to-do lists that are worked on at once
+MAX_WAITING = 3  # tasks of a repository that wait for the user, from which on no more of its are started
+IDLE_MINUTES = 10  # unless set: how long no session of the user's was at work before queued tasks are started
 ASK = "ask"  # the key of the side chat's row, where a session's is its worktree (an absolute path)
 
 
@@ -81,6 +84,8 @@ class Cockpit(QMainWindow):
         self.mains = {}  # checkout -> name of its repository, which does not change
         self.ask_id = self.settings.value("ask", "") or str(uuid.uuid4())
         self.asking = False  # a suggested session is on screen
+        self.idle_since = time.monotonic()  # when a session of the user's was last seen at work, or the app started
+        self.auto_off = json.loads(self.settings.value("auto_off", "[]"))  # repositories whose tasks are not started
         self.finder = Background(self)  # looks for unfinished work when the list is asked for
         Terminal.font_choice = (self.settings.value("font_family", DEFAULT_FONT),
                                 int(self.settings.value("font_size", 16)))
@@ -168,6 +173,9 @@ class Cockpit(QMainWindow):
         self.todos.go.connect(self.go_to_task)
         self.todos.accept.connect(self.accept_task)
         self.todos.stop.connect(self.stop_task)
+        self.todos.auto_of = lambda repo: repo not in self.auto_off
+        self.todos.note_of = self.pickup_note
+        self.todos.auto_changed.connect(self.set_auto)
         for task in cli_todo.load():
             if task.get("state") == "starting":  # the app was closed meanwhile
                 cli_todo.update(task["id"], state="queued")
@@ -277,13 +285,15 @@ class Cockpit(QMainWindow):
         picture = Terminal.picture_choice
         dialog = SettingsDialog(self, *before, self.set_font, self.settings.value("commit_model", ""), paths, chosen,
                                 self.set_theme, self.settings.value("task_list", False, type=bool),
-                                picture, self.set_picture, self.settings.value("task_model", TASK_MODEL))
+                                picture, self.set_picture, self.settings.value("task_model", TASK_MODEL),
+                                self.idle_minutes())
         if dialog.exec() == QDialog.Accepted:
             self.set_font(*dialog.choice())
             for key, value in zip(("font_family", "font_size", "diff_font_size", "git_font_size"), dialog.choice()):
                 self.settings.setValue(key, value)
             self.settings.setValue("commit_model", dialog.commit_model.currentData())
             self.settings.setValue("task_model", dialog.task_model.currentData())
+            self.settings.setValue("task_idle", dialog.task_idle.value())
             self.settings.setValue("task_list", dialog.task_list.isChecked())
             for key, edit in dialog.paths.items():
                 self.settings.setValue(key, edit.value())
@@ -347,6 +357,7 @@ class Cockpit(QMainWindow):
         if self.lister.state() == QProcess.NotRunning:
             self.lister.start("claude", ["agents", "--json"])
         self.take_request()
+        self.note_activity()
         self.take_task()
         self.todos.load()  # a Claude may have changed it
         self.watch()
@@ -1433,23 +1444,64 @@ class Cockpit(QMainWindow):
         finally:
             self.asking = False
 
+    def idle_minutes(self):
+        return int(self.settings.value("task_idle", IDLE_MINUTES))
+
+    def note_activity(self):
+        """Count the idle time anew while a session of the user's is at work. One that works on a task does not count:
+        the next task would have to wait for the idle time again."""
+        tasks = {t.get("session") for t in cli_todo.load() if cli_todo.section(t) == cli_todo.IN_PROGRESS}
+        if any((self.live(path) or {}).get("status") == "busy" for path in (*self.sessions, ASK) if path not in tasks):
+            self.idle_since = time.monotonic()
+
+    def idle_left(self):
+        """Seconds until the user counts as idle, 0 if they do."""
+        return max(0, self.idle_since + 60 * self.idle_minutes() - time.monotonic())
+
+    def set_auto(self, repo, on):
+        self.auto_off = [r for r in self.auto_off if r != repo] + ([] if on else [repo])
+        self.settings.setValue("auto_off", json.dumps(self.auto_off))
+
+    def tasks_at_work(self, todos):
+        return [t for t in todos if not t["done"] and (
+            t.get("state") == "starting" or t.get("state") == "working" and t.get("session") in self.sessions)]
+
+    def tasks_waiting(self, todos, repo):
+        """How many tasks of that repository wait for the user's answer or review."""
+        return sum(not t["done"] and t.get("repo", "") == repo and t.get("state") in ("ask", "review")
+                   and t.get("session") in self.sessions for t in todos)
+
+    def pickup_note(self, repo, todos):
+        """Why the tasks in To do of that repository are not started yet, in a few words; todos are all there are."""
+        if repo in self.auto_off:
+            return "auto pickup off"
+        if not any(t.get("repo", "") == repo and cli_todo.section(t) == cli_todo.TODO for t in todos):
+            return ""
+        waiting = self.tasks_waiting(todos, repo)
+        if waiting >= MAX_WAITING:
+            return f"paused: {waiting} waiting for you"
+        if left := self.idle_left():
+            return f"starts in {math.ceil(left / 60)} min"
+        return f"{MAX_TASKS} at work" if len(self.tasks_at_work(todos)) >= MAX_TASKS else "starting"
+
     def take_task(self):
-        """Start a session for the next queued task of the to-do lists, starred ones first, while fewer than
-        MAX_TASKS are being worked on. A task that waits for an answer holds no place."""
+        """Start a session for the next task in To do while fewer than MAX_TASKS are being worked on: those to start now
+        first, then, once the user is idle, the starred ones and the others, of the repositories that are not turned
+        off and have fewer than MAX_WAITING tasks waiting for the user."""
         if self.asking:
             return
-        todos = [t for t in cli_todo.load() if not t["done"]]
-        busy = [t for t in todos if t.get("state") == "starting"
-                or t.get("state") == "working" and t.get("session") in self.sessions]
-        queued = sorted((t for t in todos if t.get("state") == "queued"), key=lambda t: not t.get("star"))
-        if len(busy) >= MAX_TASKS or not queued:
+        todos = cli_todo.load()
+        idle = not self.idle_left()
+        queued = [t for t in todos if cli_todo.section(t) == cli_todo.TODO and (t.get("now") or (
+            idle and t["repo"] not in self.auto_off and self.tasks_waiting(todos, t["repo"]) < MAX_WAITING))]
+        if not queued or len(self.tasks_at_work(todos)) >= MAX_TASKS:
             return
-        task = queued[0]
+        task = min(queued, key=lambda t: (not t.get("now"), not t.get("star")))  # the first of equals
         repo = next((r for r in self.repos() if cli_todo.repo_of(r) == task["repo"]), task["repo"])
         branch = branch_for(task["text"], task["id"])
         if git(repo, "for-each-ref", f"refs/heads/{branch}"):  # not into work that is there already
             branch = f"{branch}_{task['id']}"
-        cli_todo.update(task["id"], state="starting")
+        cli_todo.update(task["id"], state="starting", now=False)
         self.asking = True  # as for a request: new_session() may ask for the folder or show an error
         try:
             self.new_session(repo, branch, task["text"], task["id"], background=True)
@@ -1478,7 +1530,7 @@ class Cockpit(QMainWindow):
             self.statusBar().showMessage("That session is no longer in the list", 5000)
 
     def stop_task(self, number):
-        """Ask, then end the Claude that is on a task, and put the task back with those to do. Its session, worktree
+        """Ask, then end the Claude that is on a task, and put the task back in the backlog. Its session, worktree
         and conversation stay."""
         def stoppable():
             return next((t for t in cli_todo.load()
@@ -1487,7 +1539,7 @@ class Cockpit(QMainWindow):
         task = stoppable()
         if not task or QMessageBox.question(
                 self, "Stop task", f"Stop Claude on this task?\n\n{task['text']}\n\nIts session and worktree stay, and "
-                "the task goes back to To do. To take it up again, right-click it and choose Reconnect to its session."
+                "the task goes back to the backlog. To take it up again, right-click it and choose Reconnect to its session."
                 ) != QMessageBox.Yes:
             return
         task = stoppable()  # it may have reported while the question was open

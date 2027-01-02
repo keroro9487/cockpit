@@ -22,14 +22,16 @@ STAR_ROLE = Qt.UserRole + 1  # Qt.UserRole holds the task id
 STATE_ROLE = Qt.UserRole + 2  # the state of a task that was given to Claude, "" for any other
 SECTION_ROLE = Qt.UserRole + 3  # the title of a separator row
 ACTION_ROLE = Qt.UserRole + 4  # what the buttons on a card say, from left to right
-DONE, UNDO, GIVE, REVIEW, ANSWER, STOP = "Mark done", "Undo", "Give to Claude", "Review", "Answer", "Stop"
+NOTE_ROLE = Qt.UserRole + 5  # what a separator says behind its title
+DONE, UNDO, GIVE, BACK = "Mark done", "Undo", "Move to To do", "Back to Backlog"
+REVIEW, ANSWER, STOP = "Review", "Answer", "Stop"
 PAD, GAP, STAR = 10, 8, 28  # inside a card, between its buttons, and the size of the star's click target
-IN_PROGRESS = ("starting", "working", "ask", "review")  # a session has it; a queued one still waits with the others
 STATES = {  # what its card says under the text, and in which color of the theme
-    "queued": ("Queued for Claude", "muted"), "starting": ("Starting…", "muted"),
+    "queued": ("Queued", "muted"), "now": ("Starts next", "accent"), "starting": ("Starting…", "muted"),
     "failed": ("Could not start", "red"), "working": ("Claude is working on it", "accent"),
     "ask": ("Needs you", "red"), "review": ("Ready to review", "green")}
-SECTIONS = {"To do": "yellow", "In Progress": "accent", "Done": "green"}  # the theme's color of each separator
+SECTIONS = {cli_todo.BACKLOG: "muted", cli_todo.TODO: "yellow", cli_todo.IN_PROGRESS: "accent",
+            cli_todo.DONE: "green"}  # from top to bottom, and the theme's color of each separator
 AI_TOOL = "claude"
 # No tools, hooks or settings: the text may be pasted from anywhere
 AI_ARGS = ["-p", "--model", "haiku", "--safe-mode", "--tools", "", "--no-session-persistence", "--system-prompt",
@@ -122,6 +124,9 @@ class TodoDelegate(QStyledItemDelegate):
         if index.data(Qt.UserRole) is None:
             title = index.data(SECTION_ROLE)
             painter.setPen(QColor(getattr(theme.current, SECTIONS[title])))
+            if index.data(NOTE_ROLE):
+                title = option.fontMetrics.elidedText(f"{title} · {index.data(NOTE_ROLE)}", Qt.ElideRight,
+                                                      option.rect.width() - 40)
             text = painter.boundingRect(option.rect, Qt.AlignCenter, title)
             painter.drawText(option.rect, Qt.AlignCenter, title)
             y = option.rect.center().y()
@@ -189,7 +194,7 @@ class TodoDelegate(QStyledItemDelegate):
             label = next((k for k, rect in card.buttons.items() if rect.contains(pos)), None)
             if label:
                 if released:
-                    act = {UNDO: self.panel.reopen, GIVE: self.panel.give,
+                    act = {UNDO: self.panel.reopen, GIVE: self.panel.give, BACK: self.panel.back,
                            REVIEW: self.panel.open_task, ANSWER: self.panel.open_task, STOP: self.panel.stop.emit}[label]
                     number = index.data(Qt.UserRole)  # later: all change the list that is handling this click
                     QTimer.singleShot(0, self.panel, lambda: act(number))
@@ -233,9 +238,22 @@ class TodoList(QListWidget):
         event.setDropAction(Qt.IgnoreAction)  # the file has the new order; Qt must not move or remove rows
         event.accept()
 
+    def section_at(self, row):
+        """The title of the separator that row is, or is below."""
+        return next((self.item(i).data(SECTION_ROLE) for i in range(row, -1, -1)
+                     if self.item(i).data(Qt.UserRole) is None), None)
+
     def drop_at(self, item, row):
-        """Move item's task to row, but not out of its section: the task's state decides that."""
+        """Move item's task to row. Only between the backlog and To do can it leave its section: elsewhere the task's
+        state decides that."""
         if not item or item.data(Qt.UserRole) is None:
+            return
+        own, target = self.section_at(self.row(item)), self.section_at(max(row - 1, 0))
+        if target != own and {own, target} == {cli_todo.BACKLOG, cli_todo.TODO}:
+            ids = [self.item(i).data(Qt.UserRole) for i in range(row, self.count()) if self.section_at(i) == target]
+            if cli_todo.place(item.data(Qt.UserRole), target):
+                cli_todo.move(item.data(Qt.UserRole), ids[0] if ids else None)
+            self.parent().load()
             return
         section, own = [], self.row(item)
         for step in (range(own - 1, -1, -1), range(own + 1, self.count())):  # to the separator above, and below
@@ -256,17 +274,22 @@ class TodoList(QListWidget):
 
 
 class TodoPanel(QWidget):
-    """The to-do list of one repository, those to do first, then those a session is on, then the done ones: Space or the right-click menu to finish, double-click to change, drag to reorder, click the star (or S), Del to delete."""
+    """The to-do list of one repository: the backlog, where new ones go, those to do, which the app starts sessions
+    for, those a session is on, and the done ones. Space or the right-click menu to finish, double-click to change, drag to reorder, click
+    the star (or S), Del to delete."""
 
     counted = Signal(int, str)  # how many tasks are still open, and the name of whose they are
     go = Signal(str)  # show the session in this folder
+    auto_changed = Signal(str, bool)  # whether the app may start the tasks of that repository by itself
     accept = Signal(int)  # take in the work of this task, which is ready to review
     stop = Signal(int)  # have Claude leave this task
 
     def __init__(self):
         super().__init__()
         self.repo = ""  # whose list is shown, as cli_todo.repo_of() names it
-        self.entry = QLineEdit(placeholderText="Add a task")
+        self.auto_of = lambda repo: True  # whether its tasks are started by themselves
+        self.note_of = lambda repo, todos: ""  # why its tasks in To do wait, given the tasks of all repositories
+        self.entry = QLineEdit(placeholderText="Add to the backlog")
         self.entry.returnPressed.connect(self.add)
         self.ai = QPushButton("AI")
         self.ai.setToolTip("Let Claude shorten what you typed into a task, and add it (Ctrl+Enter)")
@@ -274,6 +297,11 @@ class TodoPanel(QWidget):
         self.ai.clicked.connect(self.add_with_ai)
         for keys in ("Ctrl+Return", "Ctrl+Enter"):
             QShortcut(QKeySequence(keys), self.entry, context=Qt.WidgetShortcut, activated=self.add_with_ai)
+        self.auto = QPushButton("Auto", checkable=True)
+        self.auto.setToolTip("Auto pickup: start the tasks in To do by themselves once you have been idle.\n"
+                             "Off: they wait for Start now in their right-click menu. For this repository only.")
+        self.auto.setFocusPolicy(Qt.NoFocus)
+        self.auto.clicked.connect(lambda on: (self.auto_changed.emit(self.repo, on), self.load()))
         self.writer = QProcess(self)
         self.writer.setWorkingDirectory(tempfile.gettempdir())
         self.writer.finished.connect(self.written)
@@ -295,6 +323,7 @@ class TodoPanel(QWidget):
         top = QHBoxLayout()
         top.addWidget(self.entry)
         top.addWidget(self.ai)
+        top.addWidget(self.auto)
         lay.addLayout(top)
         lay.addWidget(self.list)
         self.load()
@@ -315,19 +344,21 @@ class TodoPanel(QWidget):
         """Show the file's tasks. Rows are reused, so this is safe inside the list's own signals."""
         if self.list.state() == QAbstractItemView.EditingState:  # would throw away what is being typed
             return
-        todos = cli_todo.tasks(self.repo)
+        every = cli_todo.load()
+        todos = [t for t in every if t.get("repo", "") == self.repo]
+        self.auto.setEnabled(bool(self.repo))
+        self.auto.setChecked(bool(self.repo) and self.auto_of(self.repo))
+        self.auto.setText("Auto on" if self.auto.isChecked() else "Auto off")
+        note = self.note_of(self.repo, every) if self.repo else ""
         current = self.list.currentItem() and self.list.currentItem().data(Qt.UserRole)
-        done = [t for t in todos if t["done"]]
-        self.counted.emit(len(todos) - len(done), os.path.basename(self.repo) or "no repository")
-        busy = [t for t in todos if not t["done"] and t.get("state") in IN_PROGRESS]
-        waiting = [t for t in todos if not t["done"] and t.get("state") not in IN_PROGRESS]
+        self.counted.emit(sum(not t["done"] for t in todos), os.path.basename(self.repo) or "no repository")
+        found = {title: [t for t in todos if cli_todo.section(t) == title] for title in SECTIONS}
+        # with a task in one of the two, both are there to drag it to
+        pair = (cli_todo.TODO, cli_todo.BACKLOG) if self.repo and (found[cli_todo.TODO] or found[cli_todo.BACKLOG]) else ()
         rows = []  # a string is the separator above a section
-        if waiting:
-            rows += (["To do"] if busy else []) + waiting  # without tasks in progress it needs no title
-        if busy:
-            rows += ["In Progress", *busy]
-        if done:
-            rows += ["Done", *done]
+        for title, its in found.items():
+            if its or title in pair:
+                rows += [title, *its]
         self.list.blockSignals(True)
         while self.list.count() > len(rows):
             self.list.takeItem(self.list.count() - 1)
@@ -337,6 +368,8 @@ class TodoPanel(QWidget):
                 item.setFlags(Qt.NoItemFlags)
                 for role in (Qt.UserRole, STAR_ROLE, STATE_ROLE, ACTION_ROLE, Qt.BackgroundRole, Qt.ForegroundRole):
                     item.setData(role, None)
+                item.setData(NOTE_ROLE, note if todo == cli_todo.TODO else "")
+                item.setToolTip(note if todo == cli_todo.TODO else "")
                 item.setText("")
                 item.setData(SECTION_ROLE, todo)
                 continue
@@ -350,10 +383,11 @@ class TodoPanel(QWidget):
             lit = star and not todo["done"]
             item.setData(STAR_ROLE, star)
             state = "" if todo["done"] or todo.get("state") not in STATES else todo["state"]
-            item.setData(STATE_ROLE, state)
+            item.setData(STATE_ROLE, "now" if state == "queued" and todo.get("now") else state)
             # Not for a task that Stop tracking left with a session: one click would drop it and its report
             give = (self.repo and not todo["done"] and (state == "failed" or not state and not todo.get("session")))
-            action = {"review": [REVIEW], "ask": [ANSWER, STOP], "working": [STOP]}.get(state, [GIVE] if give else [])
+            action = {"review": [REVIEW], "ask": [ANSWER, STOP], "working": [STOP], "queued": [BACK]}.get(
+                state, [GIVE] if give else [])
             # No Mark done button: on a task a session is on it would not merge the work. Space and the menu still do it
             item.setData(ACTION_ROLE, [UNDO] if todo["done"] else action)
             item.setToolTip(todo.get("report", ""))
@@ -457,9 +491,13 @@ class TodoPanel(QWidget):
             button.clicked.connect(lambda: self.accept.emit(number))
         box.show()
 
-    def give(self, number):
-        """Queue a task for Claude; the app starts a session for it as soon as it has a place."""
-        cli_todo.update(number, state="queued", session="", report="", was="", stopped="")
+    def give(self, number, now=False):
+        """Move a task to To do, where the app starts a session for it: once the user is idle, or now."""
+        cli_todo.place(number, cli_todo.TODO, now, drop_session=True)
+        self.load()
+
+    def back(self, number):
+        cli_todo.place(number, cli_todo.BACKLOG)
         self.load()
 
     def reconnect(self, number):
@@ -481,13 +519,19 @@ class TodoPanel(QWidget):
                 menu.addAction("Show report or session").triggered.connect(lambda: self.open_task(number))
             if state == "review":
                 menu.addAction("Accept…").triggered.connect(lambda: self.accept.emit(number))
-            if state:
+            waits = state in ("", "failed", "queued", "now")  # no session has it
+            if not waits or state == "failed":
                 menu.addAction("Stop tracking").triggered.connect(  # the session and the report stay
                     lambda: (cli_todo.update(number, state=""), self.load()))
-            if self.repo and state in ("", "failed") and UNDO not in item.data(ACTION_ROLE):
+            if self.repo and waits and UNDO not in item.data(ACTION_ROLE):
                 if not state and task.get("session"):
                     menu.addAction("Reconnect to its session").triggered.connect(lambda: self.reconnect(number))
-                menu.addAction("Give to Claude").triggered.connect(lambda: self.give(number))
+                if state in ("queued", "now"):
+                    menu.addAction(BACK).triggered.connect(lambda: self.back(number))
+                else:
+                    menu.addAction(GIVE).triggered.connect(lambda: self.give(number))
+                if state != "now":
+                    menu.addAction("Start now").triggered.connect(lambda: self.give(number, now=True))
             if UNDO not in item.data(ACTION_ROLE):  # a card has no button for this
                 menu.addAction(DONE).triggered.connect(lambda: self.finish(number))
             star = not item.data(STAR_ROLE)
