@@ -4,7 +4,7 @@ import shutil
 import tempfile
 
 from PySide6.QtCore import QEvent, QProcess, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QKeySequence, QPainter, QPalette, QShortcut
+from PySide6.QtGui import QBrush, QColor, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QMenu,
                                QMessageBox, QPushButton, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
                                QVBoxLayout, QWidget)
@@ -17,8 +17,8 @@ from worktree_cockpit.widgets.icons import star_icon
 STAR_ROLE = Qt.UserRole + 1  # Qt.UserRole holds the task id
 STATE_ROLE = Qt.UserRole + 2  # the state of a task that was given to Claude, "" for any other
 SECTION_ROLE = Qt.UserRole + 3  # the title of a separator row
-ACTION_ROLE = Qt.UserRole + 4  # what the button on a card says, "" for a card without one
-GIVE, ACCEPT = "Give to Claude", "Accept"
+ACTION_ROLE = Qt.UserRole + 4  # what the buttons on a card say, from left to right
+DONE, UNDO, GIVE, ACCEPT = "Done", "Undo", "Give to Claude", "Accept"
 IN_PROGRESS = ("starting", "working", "ask", "review")  # a session has it; a queued one still waits with the others
 STATES = {  # what its card says under the text, and in which color of the theme
     "queued": ("Queued for Claude", "muted"), "starting": ("Starting…", "muted"),
@@ -33,7 +33,7 @@ AI_ARGS = ["-p", "--model", "haiku", "--safe-mode", "--tools", "", "--no-session
 
 
 class TodoDelegate(QStyledItemDelegate):
-    """Draws each task as a card with a clickable star and button, and the separators of the sections."""
+    """Draws each task as a card with a clickable star and buttons, and the separators of the sections."""
 
     def __init__(self, panel):
         super().__init__(panel)
@@ -52,8 +52,7 @@ class TodoDelegate(QStyledItemDelegate):
             option.features |= QStyleOptionViewItem.HasDecoration
             option.icon = self.icons[bool(index.data(STAR_ROLE))]
             option.decorationSize = QSize(16, 16)
-            if index.data(STATE_ROLE) or index.data(ACTION_ROLE):  # a line for the state and the button
-                option.text = f"{option.text}\u2028 "
+            option.text = f"{option.text}\u2028"  # a line for the state and the buttons
 
     def paint(self, painter, option, index):
         if index.data(Qt.UserRole) is not None:
@@ -67,8 +66,7 @@ class TodoDelegate(QStyledItemDelegate):
             painter.drawRoundedRect(option.rect.adjusted(2, 2, -2, -2), 6, 6)
             painter.restore()
             super().paint(painter, option, index)
-            if index.data(STATE_ROLE) or index.data(ACTION_ROLE):
-                self.paint_bottom(painter, option, index)
+            self.paint_bottom(painter, option, index)
             return
         painter.save()
         painter.setPen(QColor(theme.current.muted))
@@ -81,7 +79,7 @@ class TodoDelegate(QStyledItemDelegate):
         painter.restore()
 
     def bottom_line(self, option, index):
-        """Where the last line of a card's text is, which holds the state and the button."""
+        """Where the last line of a card's text is, which holds the state and the buttons."""
         option = QStyleOptionViewItem(option)
         self.initStyleOption(option, index)
         style = option.widget.style()
@@ -92,30 +90,30 @@ class TodoDelegate(QStyledItemDelegate):
         bottom = area.center().y() + min(area.height(), text.height()) // 2  # the text is centered in its area
         return QRect(area.left() + margin, bottom - metrics.height() + 1, area.width() - 2 * margin, metrics.height())
 
-    def button_rect(self, option, index):
-        """The button of a card, at the right end of its last line. Empty for a card without one."""
-        label = index.data(ACTION_ROLE)
-        if not label:
-            return QRect()
-        line = self.bottom_line(option, index)
-        width = option.fontMetrics.horizontalAdvance(label) + 16
-        return QRect(line.right() - width + 1, line.top() - 2, width, line.height() + 4)
+    def button_rects(self, option, index):
+        """The buttons of a card by their labels, side by side at the right end of its last line."""
+        line, rects = self.bottom_line(option, index), {}
+        right = line.right() + 1
+        for label in reversed(index.data(ACTION_ROLE)):
+            width = option.fontMetrics.horizontalAdvance(label) + 16
+            rects[label] = QRect(right - width, line.top() - 2, width, line.height() + 4)
+            right -= width + 6
+        return rects
 
     def paint_bottom(self, painter, option, index):
-        line, button = self.bottom_line(option, index), self.button_rect(option, index)
+        line, buttons = self.bottom_line(option, index), self.button_rects(option, index)
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
         if index.data(STATE_ROLE):
             label, color = STATES[index.data(STATE_ROLE)]
-            if not button.isEmpty():
-                line.setRight(button.left() - 6)
+            line.setRight(min(button.left() for button in buttons.values()) - 6)
             painter.setPen(QColor(getattr(theme.current, color)))
             painter.drawText(line, Qt.AlignLeft | Qt.AlignVCenter,
                              option.fontMetrics.elidedText(label, Qt.ElideRight, line.width()))
-        if not button.isEmpty():
-            painter.setPen(QColor(theme.current.green if index.data(ACTION_ROLE) == ACCEPT else theme.current.accent))
+        for label, button in buttons.items():
+            painter.setPen(QColor(theme.current.green if label == ACCEPT else theme.current.accent))
             painter.drawRoundedRect(button, 4, 4)
-            painter.drawText(button, Qt.AlignCenter, index.data(ACTION_ROLE))
+            painter.drawText(button, Qt.AlignCenter, label)
         painter.restore()
 
     def sizeHint(self, option, index):
@@ -134,13 +132,16 @@ class TodoDelegate(QStyledItemDelegate):
             if event.type() == QEvent.MouseButtonRelease:
                 self.panel.toggle_star(self.panel.list.itemFromIndex(index))
             return True  # a double click on the star must not start editing
-        if (event.type() in mouse and event.button() == Qt.LeftButton and index.data(Qt.UserRole) is not None
-                and self.button_rect(option, index).contains(event.position().toPoint())):
-            if event.type() == QEvent.MouseButtonRelease:
-                act = self.panel.accept.emit if index.data(ACTION_ROLE) == ACCEPT else self.panel.give
-                number = index.data(Qt.UserRole)  # later: both change the list that is handling this click
-                QTimer.singleShot(0, self.panel, lambda: act(number))
-            return True
+        if event.type() in mouse and event.button() == Qt.LeftButton and index.data(Qt.UserRole) is not None:
+            pos = event.position().toPoint()
+            label = next((k for k, rect in self.button_rects(option, index).items() if rect.contains(pos)), None)
+            if label:
+                if event.type() == QEvent.MouseButtonRelease:
+                    act = {DONE: self.panel.finish, UNDO: self.panel.reopen, GIVE: self.panel.give,
+                           ACCEPT: self.panel.accept.emit}[label]
+                    number = index.data(Qt.UserRole)  # later: all change the list that is handling this click
+                    QTimer.singleShot(0, self.panel, lambda: act(number))
+                return True
         if (event.type() == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton and index.data(STATE_ROLE)
                 and event.position().y() > option.rect.bottom() - option.fontMetrics.height() - 6):  # the state line
             self.panel.open_task(index.data(Qt.UserRole))
@@ -154,12 +155,6 @@ class TodoList(QListWidget):
     def __init__(self):
         super().__init__(wordWrap=True)
         self.setDragDropMode(QAbstractItemView.InternalMove)
-        self.restyle()
-
-    def restyle(self):
-        palette = QPalette()  # only the role set here, the rest stays the app's
-        palette.setColor(QPalette.Window, QColor(theme.current.muted))  # Fusion outlines the check boxes with a shade of it
-        self.setPalette(palette)
 
     def dropEvent(self, event):
         pos = event.position().toPoint()
@@ -192,7 +187,7 @@ class TodoList(QListWidget):
 
 
 class TodoPanel(QWidget):
-    """The to-do list of one repository, those to do first, then those a session is on, then the done ones: tick to finish, double-click to change, drag to reorder, click the star (or S), Del to delete."""
+    """The to-do list of one repository, those to do first, then those a session is on, then the done ones: Done (or Space) to finish, double-click to change, drag to reorder, click the star (or S), Del to delete."""
 
     counted = Signal(int, str)  # how many tasks are still open, and the name of whose they are
     go = Signal(str)  # show the session in this folder
@@ -223,6 +218,8 @@ class TodoPanel(QWidget):
                   activated=lambda: self.delete(self.list.currentItem()))
         QShortcut(QKeySequence("S"), self.list, context=Qt.WidgetShortcut,
                   activated=lambda: self.toggle_star(self.list.currentItem()))
+        QShortcut(QKeySequence(Qt.Key_Space), self.list, context=Qt.WidgetShortcut,
+                  activated=lambda: self.toggle_done(self.list.currentItem()))
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         top = QHBoxLayout()
@@ -234,7 +231,6 @@ class TodoPanel(QWidget):
 
     def restyle(self):
         """Take on the current theme."""
-        self.list.restyle()
         self.list.itemDelegate().draw_icons()
         self.load()
 
@@ -269,17 +265,14 @@ class TodoPanel(QWidget):
             item = self.list.item(row) or QListWidgetItem(self.list)
             if isinstance(todo, str):
                 item.setFlags(Qt.NoItemFlags)
-                for role in (Qt.UserRole, STAR_ROLE, STATE_ROLE, ACTION_ROLE, Qt.CheckStateRole,
-                             Qt.BackgroundRole, Qt.ForegroundRole):
+                for role in (Qt.UserRole, STAR_ROLE, STATE_ROLE, ACTION_ROLE, Qt.BackgroundRole, Qt.ForegroundRole):
                     item.setData(role, None)
                 item.setText("")
                 item.setData(SECTION_ROLE, todo)
                 continue
-            item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsEditable | Qt.ItemIsUserCheckable
-                          | Qt.ItemIsDragEnabled)
+            item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsEditable | Qt.ItemIsDragEnabled)
             item.setData(Qt.UserRole, todo["id"])
             item.setText(todo["text"])
-            item.setCheckState(Qt.Checked if todo["done"] else Qt.Unchecked)
             font = item.font()
             font.setStrikeOut(todo["done"])
             item.setFont(font)
@@ -290,7 +283,8 @@ class TodoPanel(QWidget):
             item.setData(STATE_ROLE, state)
             # Not for a task that Stop tracking left with a session: one click would drop it and its report
             give = (self.repo and not todo["done"] and (state == "failed" or not state and not todo.get("session")))
-            item.setData(ACTION_ROLE, ACCEPT if state == "review" else GIVE if give else "")
+            action = [ACCEPT] if state == "review" else [GIVE] if give else []
+            item.setData(ACTION_ROLE, [UNDO if todo["done"] else DONE, *action])
             item.setToolTip(todo.get("report", ""))
             item.setData(Qt.BackgroundRole, QColor(theme.current.star_bg) if lit else None)
             item.setData(Qt.ForegroundRole, QColor(theme.current.muted) if todo["done"]
@@ -343,12 +337,22 @@ class TodoPanel(QWidget):
                 self.list.scrollToItem(self.list.item(row))
 
     def on_changed(self, item):
-        fields = {"done": item.checkState() == Qt.Checked}
         text = " ".join(item.text().split())
         if text:  # an emptied task keeps its old text
-            fields["text"] = text
-        cli_todo.update(item.data(Qt.UserRole), **fields)
+            cli_todo.update(item.data(Qt.UserRole), text=text)
         self.load()
+
+    def finish(self, number):
+        cli_todo.update(number, done=True)
+        self.load()
+
+    def reopen(self, number):
+        cli_todo.update(number, done=False)
+        self.load()
+
+    def toggle_done(self, item):
+        if item and item.data(Qt.UserRole) is not None:
+            (self.reopen if UNDO in item.data(ACTION_ROLE) else self.finish)(item.data(Qt.UserRole))
 
     def toggle_star(self, item):
         if item and item.data(Qt.UserRole) is not None:
@@ -376,7 +380,7 @@ class TodoPanel(QWidget):
         box.setWindowModality(Qt.NonModal)  # the session is there to answer in
         if task["state"] == "review":
             button = box.addButton("Accept", QMessageBox.AcceptRole)
-            button.setToolTip("Merge its branch, tick the task and delete the session and worktree. Nothing is pushed.")
+            button.setToolTip("Merge its branch, mark the task done and delete the session and worktree. Nothing is pushed.")
             button.clicked.connect(lambda: self.accept.emit(number))
         box.show()
 
@@ -405,7 +409,7 @@ class TodoPanel(QWidget):
             if state:
                 menu.addAction("Stop tracking").triggered.connect(  # the session and the report stay
                     lambda: (cli_todo.update(number, state=""), self.load()))
-            if self.repo and state in ("", "failed") and item.checkState() != Qt.Checked:
+            if self.repo and state in ("", "failed") and UNDO not in item.data(ACTION_ROLE):
                 if not state and task.get("session"):
                     menu.addAction("Reconnect to its session").triggered.connect(lambda: self.reconnect(number))
                 menu.addAction("Give to Claude").triggered.connect(lambda: self.give(number))

@@ -491,7 +491,7 @@ def test_todo_list_is_shared_by_app_and_claude(app, capsys, monkeypatch, tmp_pat
     assert [panel.list.item(i).text() for i in range(panel.list.count())] == ["write tests", "review PR"]
 
     panel.list.item(1).setText("review the PR")
-    panel.list.item(0).setCheckState(main_window.Qt.Checked)
+    panel.toggle_done(panel.list.item(0))
     capsys.readouterr()
     cli_todo.main(["list"])
     assert capsys.readouterr().out == "  1 [x] write tests\n  2 [ ] review the PR\n"
@@ -515,7 +515,7 @@ def test_todo_list_is_shared_by_app_and_claude(app, capsys, monkeypatch, tmp_pat
     panel.delete(panel.list.item(2))
     cli_todo.main(["done", "2"])
     panel.load()
-    assert panel.list.count() == 2 and panel.list.item(1).checkState() == main_window.Qt.Checked
+    assert panel.list.count() == 2 and panel.list.item(1).data(todo_panel.ACTION_ROLE) == ["Undo"]
     with pytest.raises(SystemExit):
         cli_todo.main(["rm", "1"])
 
@@ -582,21 +582,25 @@ def test_todo_cards_have_buttons_to_give_and_accept(app):
                     if panel.list.item(i).data(main_window.Qt.UserRole) == number)
 
     assert {n: row(n).data(todo_panel.ACTION_ROLE) for n in (first, reviewed, busy, untracked, finished)} == {
-        first: "Give to Claude", reviewed: "Accept", busy: "", untracked: "", finished: ""}
+        first: ["Done", "Give to Claude"], reviewed: ["Done", "Accept"], busy: ["Done"], untracked: ["Done"],
+        finished: ["Undo"]}
 
-    def click(number):
+    def click(number, label):
         option = QStyleOptionViewItem()
         panel.list.initViewItemOption(option)
         option.widget, option.rect = panel.list, panel.list.visualItemRect(row(number))
-        button = panel.list.itemDelegate().button_rect(option, panel.list.indexFromItem(row(number)))
+        button = panel.list.itemDelegate().button_rects(option, panel.list.indexFromItem(row(number)))[label]
         assert option.rect.contains(button)
         QTest.mouseClick(panel.list.viewport(), main_window.Qt.LeftButton, pos=button.center())
         app.processEvents()
 
-    click(reviewed)
+    click(reviewed, "Accept")
     assert accepted == [reviewed]
-    click(first)
-    assert cli_todo.tasks("one")[0]["state"] == "queued" and row(first).data(todo_panel.ACTION_ROLE) == ""
+    click(first, "Give to Claude")
+    assert cli_todo.tasks("one")[0]["state"] == "queued" and row(first).data(todo_panel.ACTION_ROLE) == ["Done"]
+    for label, done in (("Done", True), ("Undo", False)):
+        click(busy, label)
+        assert next(t for t in cli_todo.tasks("one") if t["id"] == busy)["done"] is done
     assert panel.list.state() != todo_panel.QAbstractItemView.EditingState
 
 
