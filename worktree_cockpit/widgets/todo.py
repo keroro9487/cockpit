@@ -192,7 +192,7 @@ class TodoList(QListWidget):
 
 
 class TodoPanel(QWidget):
-    """The to-do list of one repository, the tasks a session is on first: tick to finish, double-click to change, drag to reorder, click the star (or S), Del to delete."""
+    """The to-do list of one repository, those to do first, then those a session is on, then the done ones: tick to finish, double-click to change, drag to reorder, click the star (or S), Del to delete."""
 
     counted = Signal(int, str)  # how many tasks are still open, and the name of whose they are
     go = Signal(str)  # show the session in this folder
@@ -256,10 +256,10 @@ class TodoPanel(QWidget):
         busy = [t for t in todos if not t["done"] and t.get("state") in IN_PROGRESS]
         waiting = [t for t in todos if not t["done"] and t.get("state") not in IN_PROGRESS]
         rows = []  # a string is the separator above a section
+        if waiting:
+            rows += (["To do"] if busy else []) + waiting  # without tasks in progress it needs no title
         if busy:
             rows += ["In Progress", *busy]
-        if waiting:
-            rows += (["To do"] if busy else []) + waiting  # alone at the top it needs no title
         if done:
             rows += ["Done", *done]
         self.list.blockSignals(True)

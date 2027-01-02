@@ -614,11 +614,11 @@ def test_todo_tasks_a_session_is_on_have_their_own_section(app):
         return [item.data(todo_panel.SECTION_ROLE) if item.data(main_window.Qt.UserRole) is None else item.text()
                 for item in items]
 
-    assert rows() == ["In Progress", "b", "d", "To do", "a", "c", "Done", "e"]
-    panel.list.drop_at(panel.list.item(1), 4)  # b, dragged down to a: it stays in progress, behind d
-    assert rows() == ["In Progress", "d", "b", "To do", "a", "c", "Done", "e"]
-    panel.list.drop_at(panel.list.item(5), 0)  # c, dragged to the top: the first of those still to do
-    assert rows() == ["In Progress", "d", "b", "To do", "c", "a", "Done", "e"]
+    assert rows() == ["To do", "a", "c", "In Progress", "b", "d", "Done", "e"]
+    panel.list.drop_at(panel.list.item(5), 1)  # d, dragged up to a: it stays in progress, before b
+    assert rows() == ["To do", "a", "c", "In Progress", "d", "b", "Done", "e"]
+    panel.list.drop_at(panel.list.item(2), 0)  # c, dragged to the top: the first of those still to do
+    assert rows() == ["To do", "c", "a", "In Progress", "d", "b", "Done", "e"]
     cli_todo.update(2, state="")
     cli_todo.update(4, done=True)
     panel.load()
