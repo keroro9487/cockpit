@@ -1400,3 +1400,18 @@ def test_manage_window_holds_one_repository_and_applies_at_once(runnable, monkey
     assert {(r["state"], r["when"]) for r in window.watch_results() if r["data"][0] == "session"} == {("off", "")}
     dialog.on.setChecked(True)
     assert window.watch_off[repo] == [] and dialog.kinds["ci"].isChecked()
+
+
+def test_a_task_is_written_with_ai(app, monkeypatch, tmp_path):
+    monkeypatch.setattr(cli_new, "STATE", str(tmp_path))
+    monkeypatch.setattr(todo_panel, "AI_TOOL", sys.executable)
+    monkeypatch.setattr(todo_panel, "AI_ARGS", ["-c", "import sys; print('Fix: ' + sys.stdin.read())"])
+    panel = todo_panel.TodoPanel()
+    panel.set_repo("one")
+    panel.entry.setText("the login breaks")
+    panel.add_with_ai()
+    panel.set_repo("two")  # the task still goes to the list it was typed in
+    assert panel.writer.waitForFinished(20000)
+    app.processEvents()
+    assert [t["text"] for t in cli_todo.tasks("one")] == ["Fix: the login breaks"]
+    assert not cli_todo.tasks("two") and not panel.entry.text() and panel.ai.isEnabled()
