@@ -562,6 +562,44 @@ def test_todo_drag_and_star_click(app):
         assert cli_todo.load()[1].get("star") is starred
 
 
+def test_todo_cards_have_buttons_to_give_and_accept(app):
+    for text in ("new", "reviewed", "busy", "untracked", "finished"):
+        cli_todo.add(text, "one")
+    first, reviewed, busy, untracked, finished = [t["id"] for t in cli_todo.tasks("one")]
+    cli_todo.update(reviewed, state="review")
+    cli_todo.update(busy, state="working")
+    cli_todo.update(untracked, session="somewhere")
+    cli_todo.update(finished, done=True)
+    panel = todo_panel.TodoPanel()
+    panel.set_repo("one")
+    panel.resize(300, 500)
+    panel.show()
+    accepted = []
+    panel.accept.connect(accepted.append)
+
+    def row(number):
+        return next(panel.list.item(i) for i in range(panel.list.count())
+                    if panel.list.item(i).data(main_window.Qt.UserRole) == number)
+
+    assert {n: row(n).data(todo_panel.ACTION_ROLE) for n in (first, reviewed, busy, untracked, finished)} == {
+        first: "Give to Claude", reviewed: "Accept", busy: "", untracked: "", finished: ""}
+
+    def click(number):
+        option = QStyleOptionViewItem()
+        panel.list.initViewItemOption(option)
+        option.widget, option.rect = panel.list, panel.list.visualItemRect(row(number))
+        button = panel.list.itemDelegate().button_rect(option, panel.list.indexFromItem(row(number)))
+        assert option.rect.contains(button)
+        QTest.mouseClick(panel.list.viewport(), main_window.Qt.LeftButton, pos=button.center())
+        app.processEvents()
+
+    click(reviewed)
+    assert accepted == [reviewed]
+    click(first)
+    assert cli_todo.tasks("one")[0]["state"] == "queued" and row(first).data(todo_panel.ACTION_ROLE) == ""
+    assert panel.list.state() != todo_panel.QAbstractItemView.EditingState
+
+
 def test_todo_tasks_a_session_is_on_have_their_own_section(app):
     for text in ("a", "b", "c", "d", "e"):
         cli_todo.add(text, "")
